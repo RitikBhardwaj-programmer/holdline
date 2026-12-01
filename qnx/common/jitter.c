@@ -58,7 +58,7 @@ static void period_bin(hl_jitter *j, int64_t period)
  * one or more whole periods after it means ticks were skipped. Lateness is
  * measured against the tick after the last one, so a 15 ms stall shows
  * as 15 ms, not as 15 ms mod T. */
-hl_jitter_tick_info hl_jitter_tick(hl_jitter *j, int64_t wake_ns, int64_t done_ns)
+hl_jitter_tick_info hl_jitter_wake(hl_jitter *j, int64_t wake_ns)
 {
     hl_jitter_tick_info info = { 0, 0, 0, false };
     int64_t next = j->last_n + 1;
@@ -90,14 +90,34 @@ hl_jitter_tick_info hl_jitter_tick(hl_jitter *j, int64_t wake_ns, int64_t done_n
     stat_add(&j->late, late);
     late_bin(j, late);
 
-    if (done_ns > expected_n + j->deadline_ns) {
-        j->late_done++;
-        info.misses++;
-    }
-
     j->misses += info.misses;
     j->ticks++;
     j->last_n = n;
     j->last_wake_ns = wake_ns;
+    j->pending_expected_ns = expected_n;
+    j->pending = true;
+    return info;
+}
+
+uint32_t hl_jitter_done(hl_jitter *j, int64_t done_ns)
+{
+    if (!j->pending) {
+        return 0; /* no matching wake (dup or a call out of order) */
+    }
+    j->pending = false;
+    if (done_ns > j->pending_expected_ns + j->deadline_ns) {
+        j->late_done++;
+        j->misses++;
+        return 1;
+    }
+    return 0;
+}
+
+hl_jitter_tick_info hl_jitter_tick(hl_jitter *j, int64_t wake_ns, int64_t done_ns)
+{
+    hl_jitter_tick_info info = hl_jitter_wake(j, wake_ns);
+    if (!info.dup) {
+        info.misses += hl_jitter_done(j, done_ns);
+    }
     return info;
 }

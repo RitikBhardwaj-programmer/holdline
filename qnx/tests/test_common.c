@@ -347,11 +347,15 @@ static void test_stall_bolus(void)
     running(&sm, drug(false), 20000);
     good_tick(&sm);
     CHECK_EQ(do_cmd(&sm, HL_CMD_BOLUS, 1).kind, HL_RES_ACCEPTED);
-    hl_tick_out o = good_tick(&sm);
+    hl_tick_out o = good_tick(&sm);  /* accounts basal, then starts the bolus */
+    int64_t before = sm.delivered_nl;
     CHECK_EQ(o.cap_nl, 1000);
     g_now += SEC(2);
     good_tick(&sm);
     CHECK(sm.bolus_given_nl <= 1000);
+    CHECK(sm.bolus_given_nl >= 999);                      /* it was delivered */
+    CHECK(sm.delivered_nl - before >= 999);
+    CHECK(sm.delivered_nl - before <= 1000);              /* no basal during cap */
     CHECK(!sm.bolus_active);
 
     /* 5 mL bolus with a 2 s stall near its end */
@@ -368,6 +372,7 @@ static void test_stall_bolus(void)
     }
     CHECK(!sm.bolus_active);
     CHECK(sm.bolus_given_nl <= 5000LL * 1000);
+    CHECK(sm.bolus_given_nl >= 5000LL * 1000 - 1000);     /* within 1 uL */
 }
 
 static void test_bolus_exact(void)
@@ -375,6 +380,7 @@ static void test_bolus_exact(void)
     hl_sm sm;
     running(&sm, drug(false), 20000);
     good_tick(&sm);
+    int64_t before = sm.delivered_nl;
     hl_result r = do_cmd(&sm, HL_CMD_BOLUS, 9000);        /* above max 5000 */
     CHECK_EQ(r.kind, HL_RES_CLAMPED);
     CHECK_EQ(r.applied, 5000);
@@ -394,6 +400,10 @@ static void test_bolus_exact(void)
     CHECK(bolus_ticks >= 3599 && bolus_ticks <= 3601);
     CHECK(sm.bolus_given_nl <= 5000LL * 1000);
     CHECK(sm.bolus_given_nl >= 5000LL * 1000 - 1000);     /* within 1 uL */
+    /* total = basal for the tick before the bolus started + the bolus */
+    int64_t basal_tick = 20000LL * T_NS / NS_PER_NL_HOUR;
+    CHECK(sm.delivered_nl - before >= sm.bolus_given_nl + basal_tick - 1);
+    CHECK(sm.delivered_nl - before <= sm.bolus_given_nl + 2 * basal_tick + 1);
     CHECK_EQ(good_tick(&sm).rate_ulh, 20000);             /* back to basal */
     CHECK_EQ(do_cmd(&sm, HL_CMD_BOLUS, 100).kind, HL_RES_ACCEPTED);
 }
@@ -435,6 +445,28 @@ static void test_bolus_lockout(void)
         CHECK_EQ(do_cmd(&sm, HL_CMD_BOLUS, 100).why, HL_WHY_LOCKOUT);
         good_tick(&sm);
     }
+    CHECK_EQ(do_cmd(&sm, HL_CMD_BOLUS, 100).kind, HL_RES_ACCEPTED);
+
+    /* Antigravity F8 (confirmed): STOP, reload the same drug, START must not
+     * reset the lockout. SYN-B (library id 2) has a 300 s lockout. */
+    g_now = 0;
+    hl_sm_init(&sm, T_NS);
+    CHECK_EQ(do_cmd(&sm, HL_CMD_SET_PROFILE, 2).kind, HL_RES_ACCEPTED);
+    good_tick(&sm);
+    do_cmd(&sm, HL_CMD_START, 5000);
+    good_tick(&sm);
+    CHECK_EQ(do_cmd(&sm, HL_CMD_BOLUS, 100).kind, HL_RES_ACCEPTED);
+    good_tick(&sm);
+    do_cmd(&sm, HL_CMD_STOP, 0);
+    CHECK_EQ(do_cmd(&sm, HL_CMD_SET_PROFILE, 2).kind, HL_RES_ACCEPTED);
+    CHECK_EQ(do_cmd(&sm, HL_CMD_START, 5000).kind, HL_RES_ACCEPTED);
+    CHECK_EQ(do_cmd(&sm, HL_CMD_BOLUS, 100).why, HL_WHY_LOCKOUT);
+    /* the lockout follows the loaded profile: SYN-A has 60 s */
+    do_cmd(&sm, HL_CMD_STOP, 0);
+    do_cmd(&sm, HL_CMD_SET_PROFILE, 1);
+    do_cmd(&sm, HL_CMD_START, 5000);
+    g_now += SEC(61);
+    good_tick(&sm);
     CHECK_EQ(do_cmd(&sm, HL_CMD_BOLUS, 100).kind, HL_RES_ACCEPTED);
 }
 
@@ -519,6 +551,41 @@ static void test_sensor_flapping(void)
     CHECK_EQ(sm.state, HL_ST_ALARM);
     CHECK(sm.alarms & HL_ALARM_SENSOR_FLAP);
 
+    /* Sliding window (Antigravity F7, confirmed): entries at 0, 9.8, 9.9 and
+     * 10.1 s span 10.1 s, so no alarm; a 5th at 10.2 s makes 4 entries in
+     * 0.4 s... and 4 in the last 10 s (9.8-10.2): alarm. The old fixed
+     * window reset at 10 s and missed it. */
+    running(&sm, drug(false), 30000);
+    int64_t base = g_now;
+    int64_t at_ms[] = { 0, 9800, 9900, 10100, 10200 };
+    for (int k = 0; k < 5; k++) {
+        g_now = base + MS(at_ms[k]);
+        tick(&sm, false, 0, true);
+        if (k < 4) {
+            CHECK_EQ(sm.state, HL_ST_DEGRADED_SAFE);
+            good_tick(&sm);
+            good_tick(&sm);
+            good_tick(&sm);
+            CHECK_EQ(sm.state, HL_ST_RUNNING);
+        }
+    }
+    CHECK_EQ(sm.state, HL_ST_ALARM);
+    CHECK(sm.alarms & HL_ALARM_SENSOR_FLAP);
+
+    /* Entries every 4 s never put 4 in one 10 s window: no alarm, even after
+     * the ring wraps (catches comparing against the wrong ring slot). */
+    running(&sm, drug(false), 30000);
+    base = g_now;
+    for (int k = 0; k < 8; k++) {
+        g_now = base + SEC(4) * k;
+        tick(&sm, false, 0, true);
+        CHECK_EQ(sm.state, HL_ST_DEGRADED_SAFE);
+        good_tick(&sm);
+        good_tick(&sm);
+        good_tick(&sm);
+        CHECK_EQ(sm.state, HL_ST_RUNNING);
+    }
+
     /* episodes further apart than the window do not add up */
     running(&sm, drug(false), 30000);
     for (int k = 0; k < 6; k++) {
@@ -536,12 +603,42 @@ static void test_sensor_flapping(void)
 
 static void test_stop_on_fault(void)
 {
+    /* D2: a stop-on-fault drug stops and waits for an operator RESUME. */
     hl_sm sm;
     running(&sm, drug(true), 30000);
     good_tick(&sm);
     hl_tick_out o = tick(&sm, false, 0, true);
     CHECK_EQ(o.to, HL_ST_DEGRADED_SAFE);
     CHECK_EQ(o.rate_ulh, 0);
+
+    good_tick(&sm);
+    CHECK_EQ(do_cmd(&sm, HL_CMD_RESUME, 0).why, HL_WHY_NOT_READY); /* 1 good */
+    good_tick(&sm);
+    o = good_tick(&sm);                                   /* 3 good samples */
+    CHECK_EQ(sm.state, HL_ST_DEGRADED_SAFE);              /* no self-restart */
+    CHECK_EQ(o.rate_ulh, 0);
+    for (int i = 0; i < 50; i++) {
+        CHECK_EQ(good_tick(&sm).rate_ulh, 0);
+    }
+    CHECK_EQ(do_cmd_src(&sm, HL_CMD_RESUME, 0, HL_SRC_AI_CONFIRMED).why, HL_WHY_SOURCE);
+    CHECK_EQ(do_cmd(&sm, HL_CMD_RESUME, 0).kind, HL_RES_ACCEPTED);
+    CHECK_EQ(sm.state, HL_ST_RUNNING);
+    CHECK_EQ(good_tick(&sm).rate_ulh, 30000);
+
+    /* not resumed: still latches ALARM after 5 s, RESUME works from there */
+    running(&sm, drug(true), 30000);
+    tick(&sm, false, 0, true);
+    for (int i = 0; i < (int)(HL_DEGRADED_MAX_NS / T_NS) + 1; i++) {
+        good_tick(&sm);
+    }
+    CHECK_EQ(sm.state, HL_ST_ALARM);
+    CHECK_EQ(do_cmd(&sm, HL_CMD_RESUME, 0).kind, HL_RES_ACCEPTED);
+
+    /* a hold-rate drug still recovers by itself, and RESUME in DEGRADED
+     * is refused for it */
+    running(&sm, drug(false), 30000);
+    tick(&sm, false, 0, true);
+    CHECK_EQ(do_cmd(&sm, HL_CMD_RESUME, 0).why, HL_WHY_BAD_STATE);
 }
 
 static void test_degraded_timeout(void)
@@ -644,8 +741,8 @@ static void test_clock_backwards(void)
     g_now = t + 2 * T_NS; good_tick(&sm);
     CHECK_EQ(sm.clock_backsteps, 1);
     CHECK(sm.alarms & HL_ALARM_CLOCK);
-    /* real span is 3T from the tick before start: at most 300 nL */
-    CHECK(sm.delivered_nl - start <= 300);
+    /* real span is 3T at 100 nL per T: exactly 300 nL, counted once */
+    CHECK_EQ(sm.delivered_nl - start, 300);
 }
 
 /* Random commands, faults and stalls: safety bounds hold on every tick. */
@@ -674,6 +771,9 @@ static void test_random_safety(void)
         int64_t basal_bound_nl = 0;
 
         for (int i = 0; i < 4000; i++) {
+          /* 1-3 commands between two ticks (e.g. STOP, START, BOLUS) */
+          int burst = 1 + (int)rnd(3);
+          for (int b = 0; b < burst; b++) {
             uint32_t c = rnd(100);
             hl_source src = (hl_source)(1 + rnd(3));
             if (c < 3) {
@@ -694,6 +794,7 @@ static void test_random_safety(void)
                 do_cmd_src(&sm, HL_CMD_RESUME, 0, src);
             }
             CHECK(sm.basal_ulh >= 0 && sm.basal_ulh <= p.max_rate_ulh);
+          }
 
             bool sensor = rnd(100) >= 5;
             bool pump = rnd(100) >= 2;
@@ -863,6 +964,27 @@ static void test_jitter_stall(void)
     CHECK_EQ(t.misses, 0);
 }
 
+static void test_jitter_wake_done_split(void)
+{
+    /* The loop calls wake() before the work, so it can skip a dup pulse
+     * without doing driver I/O, then done() after the work. */
+    hl_jitter j;
+    hl_jitter_init(&j, 0, T_NS, T_NS / 2);
+    hl_jitter_tick_info w = hl_jitter_wake(&j, 0);
+    CHECK(!w.dup);
+    CHECK_EQ(hl_jitter_done(&j, MS(1)), 0);
+    CHECK_EQ(hl_jitter_done(&j, MS(9)), 0);             /* no pending wake */
+    w = hl_jitter_wake(&j, T_NS + MS(3));                /* stall 3 ms */
+    CHECK(!w.dup);
+    CHECK_EQ(hl_jitter_done(&j, T_NS + MS(6)), 1);      /* past e_1 + 5 ms */
+    w = hl_jitter_wake(&j, T_NS + MS(3) + 50);           /* queued dup */
+    CHECK(w.dup);
+    CHECK_EQ(hl_jitter_done(&j, T_NS + MS(9)), 0);      /* dup: nothing to judge */
+    CHECK_EQ(j.misses, 1);
+    CHECK_EQ(j.late_done, 1);
+    CHECK_EQ(j.ticks, 2);
+}
+
 static void test_jitter_startup_miss(void)
 {
     /* M2: the first handled tick is tick 5: ticks 0-4 were missed. */
@@ -930,6 +1052,7 @@ int main(void)
     test_jitter_early_wake();
     test_jitter_late_and_deadline();
     test_jitter_stall();
+    test_jitter_wake_done_split();
     test_jitter_startup_miss();
     test_jitter_period_bins();
 

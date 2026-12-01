@@ -48,7 +48,8 @@ static void reset_fault_tracking(hl_sm *sm)
 {
     sm->alarms = 0;
     sm->good_streak = 0;
-    sm->flap_count = 0;
+    sm->flap_n = 0;
+    sm->flap_next = 0;
 }
 
 /* Volume the pump delivered since the last tick. It mirrors what pump_mgr
@@ -72,7 +73,8 @@ static void account(hl_sm *sm, int64_t now_ns)
         sm->dose_rem = 0;
     }
     sm->delivered_nl += nl;
-    if (sm->out_is_bolus && sm->bolus_active) {
+    /* Only volume from a command of the CURRENT bolus counts toward it. */
+    if (sm->out_is_bolus && sm->bolus_active && sm->out_bolus_gen == sm->bolus_gen) {
         sm->bolus_given_nl += nl;
         sm->bolus_left_nl -= nl;
         if (sm->bolus_left_nl <= 0) {
@@ -90,14 +92,18 @@ static void enter_alarm(hl_sm *sm, uint32_t cause)
 
 static void enter_degraded(hl_sm *sm, int64_t now_ns)
 {
-    if (sm->flap_count == 0 || now_ns - sm->flap_window_start_ns >= HL_FLAP_WINDOW_NS) {
-        sm->flap_window_start_ns = now_ns;
-        sm->flap_count = 0;
+    /* A sensor that keeps failing and recovering never reaches the 5 s
+     * timeout. Sliding window: if this is the (HL_FLAP_MAX+1)th entry within
+     * HL_FLAP_WINDOW_NS, raise the alarm. The ring holds the last entries;
+     * at flap_next sits the oldest of them once the ring is full. */
+    bool flapping = sm->flap_n == HL_FLAP_MAX &&
+                    now_ns - sm->flap_times[sm->flap_next] < HL_FLAP_WINDOW_NS;
+    sm->flap_times[sm->flap_next] = now_ns;
+    sm->flap_next = (sm->flap_next + 1) % HL_FLAP_MAX;
+    if (sm->flap_n < HL_FLAP_MAX) {
+        sm->flap_n++;
     }
-    sm->flap_count++;
-    if (sm->flap_count > HL_FLAP_MAX) {
-        /* A sensor that keeps failing and recovering never reaches the 5 s
-         * timeout; too many episodes in one window is an alarm too. */
+    if (flapping) {
         enter_alarm(sm, HL_ALARM_SENSOR | HL_ALARM_SENSOR_FLAP);
         return;
     }
@@ -151,7 +157,9 @@ void hl_sm_tick(hl_sm *sm, const hl_tick_in *in, hl_tick_out *out)
             enter_degraded(sm, now);
         } else if (sm->state == HL_ST_DEGRADED_SAFE) {
             sm->good_streak = in->sensor_ok ? sm->good_streak + 1 : 0;
-            if (sm->good_streak >= HL_RECOVER_GOOD) {
+            /* D2: a stop-on-fault drug never restarts by itself; it waits
+             * in DEGRADED_SAFE (rate 0) for an operator RESUME. */
+            if (sm->good_streak >= HL_RECOVER_GOOD && !sm->profile.stop_on_fault) {
                 sm->state = HL_ST_RUNNING;
                 sm->alarms &= ~HL_ALARM_SENSOR;
             } else if (now - sm->degraded_since_ns >= HL_DEGRADED_MAX_NS) {
@@ -181,6 +189,7 @@ void hl_sm_tick(hl_sm *sm, const hl_tick_in *in, hl_tick_out *out)
 
     sm->out_rate_ulh = rate;
     sm->out_is_bolus = is_bolus;
+    sm->out_bolus_gen = sm->bolus_gen;
     sm->out_expire_ns = now + HL_CMD_TTL_PERIODS * sm->period_ns;
     sm->out_cap_nl = is_bolus ? sm->bolus_left_nl : -1;
 
@@ -209,7 +218,8 @@ hl_result hl_sm_load_profile(hl_sm *sm, const hl_profile *p)
     sm->profile = *p;
     sm->profile.name[HL_PROFILE_NAME_LEN - 1] = '\0';
     sm->have_profile = true;
-    sm->have_bolus_start = false;
+    /* have_bolus_start is kept on purpose: STOP, SET_PROFILE, START must not
+     * reset the bolus lockout (C10). The new profile's lockout applies. */
     return result(HL_RES_ACCEPTED, HL_WHY_NONE, p->id, p->id);
 }
 
@@ -292,11 +302,9 @@ hl_result hl_sm_command(hl_sm *sm, const hl_cmd *cmd)
             sm->bolus_active = true;
             sm->bolus_left_nl = (int64_t)r.applied * HL_NL_PER_UL;
             sm->bolus_given_nl = 0;
+            sm->bolus_gen++;
             sm->have_bolus_start = true;
             sm->last_bolus_start_ns = sm->last_tick_ns;
-            /* Volume still flowing from an earlier bolus command must not
-             * count toward this one. */
-            sm->out_is_bolus = false;
         }
         return r;
 
@@ -307,16 +315,20 @@ hl_result hl_sm_command(hl_sm *sm, const hl_cmd *cmd)
         sm->state = HL_ST_IDLE;
         return result(HL_RES_ACCEPTED, HL_WHY_NONE, 0, 0);
 
-    case HL_CMD_RESUME:
-        if (sm->state != HL_ST_ALARM || sm->basal_ulh <= 0) {
+    case HL_CMD_RESUME: {
+        /* From ALARM, or (D2) from DEGRADED_SAFE for a stop-on-fault drug
+         * once the sensor has recovered (HL_RECOVER_GOOD good samples). */
+        bool held = sm->state == HL_ST_DEGRADED_SAFE && sm->profile.stop_on_fault;
+        if ((sm->state != HL_ST_ALARM && !held) || sm->basal_ulh <= 0) {
             return result(HL_RES_REJECTED, HL_WHY_BAD_STATE, 0, 0);
         }
-        if (!ready(sm)) {
+        if (!ready(sm) || (held && sm->good_streak < HL_RECOVER_GOOD)) {
             return result(HL_RES_REJECTED, HL_WHY_NOT_READY, 0, 0);
         }
         reset_fault_tracking(sm);
         sm->state = HL_ST_RUNNING;
         return result(HL_RES_ACCEPTED, HL_WHY_NONE, 0, sm->basal_ulh);
+    }
     }
     return result(HL_RES_REJECTED, HL_WHY_BAD_COMMAND, cmd->value, 0);
 }

@@ -24,7 +24,7 @@ FR1. **Processes on QNX 8.0 (x86_64 VM).**
 - `chaos`: demo-only fault injector, compiled in only with a build flag.
 FR2. **Heartbeat and degraded mode.**
 - `sensor_mgr` must deliver a fresh sample every period. If one deadline window is missed, `control_loop` enters `DEGRADED_SAFE` on the next tick: it holds the last safe rate, or stops for drugs marked "stop on fault", and raises an alarm.
-- When samples return and pass checks, the loop goes back to `RUNNING`.
+- When samples return and pass checks, the loop goes back to `RUNNING`. Exception (decision D2, 2026-12-01): a drug marked "stop on fault" stays stopped until an operator RESUME.
 FR3. **Restart.** QPLMS (`plms`) launches all processes with `repair = RESTART` and a heartbeat monitor for `sensor_mgr` and `pump_mgr`. A killed driver comes back on its own, and the restart time is measured and shown.
 FR4. **Drug-limit library (dose error reduction).**
 - The dashboard chooses a synthetic drug profile with hard min and max mL/h and a maximum bolus.

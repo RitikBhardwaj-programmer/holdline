@@ -36,6 +36,9 @@ typedef struct {
     uint64_t skipped;
     uint64_t late_done;
     uint64_t dup_pulses;  /* a queued pulse for a tick already handled */
+
+    int64_t pending_expected_ns; /* expected time of the tick being worked */
+    bool pending;                /* hl_jitter_wake() done, hl_jitter_done() not yet */
 } hl_jitter;
 
 typedef struct {
@@ -47,8 +50,18 @@ typedef struct {
 
 /* false if period_ns <= 0 or deadline_ns <= 0 */
 bool hl_jitter_init(hl_jitter *j, int64_t t0_ns, int64_t period_ns, int64_t deadline_ns);
-/* Call once per tick pulse with the wake and work-done times. The caller
- * still runs the control work on a dup tick (safe), it only skips stats. */
+/* Loop use, per tick pulse:
+ *   info = hl_jitter_wake(j, wake);
+ *   if (info.dup) continue;   // SKIP driver I/O and hl_sm_tick()
+ *   ... control work ...
+ *   info.misses += hl_jitter_done(j, done);
+ * On a dup pulse, back-to-back reads would see a stale sample (false
+ * DEGRADED_SAFE) or count 3 good samples in microseconds (premature
+ * recovery). rt-design.md section 4. */
+hl_jitter_tick_info hl_jitter_wake(hl_jitter *j, int64_t wake_ns);
+/* Returns 1 (and counts a miss) if the work ended after the deadline. */
+uint32_t hl_jitter_done(hl_jitter *j, int64_t done_ns);
+/* wake + done in one call (tests, and code that already has both times). */
 hl_jitter_tick_info hl_jitter_tick(hl_jitter *j, int64_t wake_ns, int64_t done_ns);
 int64_t hl_stat_mean(const hl_stat *s);
 

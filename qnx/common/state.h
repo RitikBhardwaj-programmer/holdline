@@ -8,7 +8,7 @@
 #define HL_RECOVER_GOOD 3                     /* good samples in a row */
 #define HL_DEGRADED_MAX_NS 5000000000LL       /* 5 s */
 #define HL_FLAP_WINDOW_NS 10000000000LL       /* 10 s */
-#define HL_FLAP_MAX 3                         /* DEGRADED entries per window */
+#define HL_FLAP_MAX 3                         /* DEGRADED entries per sliding window */
 #define HL_OCCLUSION_PA 80000                 /* synthetic limit */
 #define HL_CMD_TTL_PERIODS 2                  /* pump command lifetime */
 
@@ -57,12 +57,14 @@ typedef struct {
     bool bolus_active;
     int64_t bolus_left_nl;
     int64_t bolus_given_nl;   /* delivered by the current or last bolus */
-    bool have_bolus_start;
+    uint32_t bolus_gen;       /* +1 per accepted bolus */
+    bool have_bolus_start;    /* kept across profile reloads (lockout) */
     int64_t last_bolus_start_ns;
 
     /* last pump command, mirrored so accounting matches the pump */
     int32_t out_rate_ulh;
     bool out_is_bolus;
+    uint32_t out_bolus_gen;   /* which bolus that command belonged to */
     int64_t out_expire_ns;
     int64_t out_cap_nl;
     int64_t delivered_nl;     /* total delivered (model of the pump) */
@@ -76,8 +78,9 @@ typedef struct {
 
     int good_streak;
     int64_t degraded_since_ns;
-    int flap_count;
-    int64_t flap_window_start_ns;
+    int flap_n;                        /* entries stored, up to HL_FLAP_MAX */
+    int flap_next;                     /* ring write index */
+    int64_t flap_times[HL_FLAP_MAX];   /* last DEGRADED entry times */
     uint32_t alarms;
     uint32_t clock_backsteps;
 } hl_sm;

@@ -1,6 +1,6 @@
 # HoldLine real-time core design (Stage 2)
 
-Status: draft for review, 2026-12-01. Written before the QNX SDP was installed. Revised the same day after an independent review (pump expiry and volume cap, drug library on QNX, bolus lockout, AI source rule, shared sensor budget, jitter tick numbering, sensor flapping).
+Status: draft for review, 2026-12-01. Written before the QNX SDP was installed. Revised the same day after an independent Opus review (pump expiry and volume cap, drug library on QNX, bolus lockout, AI source rule, shared sensor budget, jitter tick numbering, sensor flapping), and again after an Antigravity review (one-shot `timer_timeout()`, unblock needs a driver thread pool, skip duplicate ticks, runmask inheritance, lazy driver work, seqlock and shm rules, `/dev/pump` access, 2+ contrast burn threads, D2: stop-on-fault drugs wait for RESUME).
 Items marked **verify on VM** are QNX behaviour I expect from the docs but have not run.
 Spec: `.claude/specs/holdline.md`. This file decides the "how" for FR2, FR4, FR7 and AC2, AC3, AC5, AC9.
 
@@ -13,20 +13,23 @@ Spec: `.claude/specs/holdline.md`. This file decides the "how" for FR2, FR4, FR7
 Each rule below names which goal it protects.
 
 ## 2. Processes, priorities and cores
-QNX priorities: a higher number wins. Unprivileged processes may use 1–63 by default (**verify on VM**: `procnto -P`), so HoldLine stays at or below 63 and needs no priority ability.
+QNX priorities: a higher number wins. Unprivileged processes may use 1–63 by default (`procnto -P`; 64 and up need `PROCMGR_AID_PRIORITY`. Sourced from the Antigravity review; confirm on the VM), so HoldLine stays at or below 63 and needs no priority ability.
 
 | Process / thread | Policy | Priority | Core mask | Why |
 |---|---|---|---|---|
 | `control_loop` main thread | `SCHED_FIFO` | 50 | CPU 1 (`0x2`) | highest application priority (goal 1) |
 | tick timer pulse | pulse | 50 | n/a | pulse priority = loop priority |
-| `sensor_mgr` | `SCHED_FIFO` | 10 base, runs at client priority | CPU 1 | serves the loop at 50 through priority inheritance |
-| `pump_mgr` | `SCHED_FIFO` | 10 base, runs at client priority | CPU 1 | same |
-| `ai_advisor` (and its chaos burn thread) | `SCHED_RR` | 10 | CPU 1 | same core as the loop, on purpose (FR7) |
+| `sensor_mgr` (thread pool, 2+ threads) | `SCHED_FIFO` | 10 base, runs at client priority | CPU 1 | serves the loop at 50 through priority inheritance |
+| `pump_mgr` (thread pool, 2+ threads) | `SCHED_FIFO` | 10 base, runs at client priority | CPU 1 | same |
+| `ai_advisor` (and 2+ chaos burn threads) | `SCHED_RR` | 10 | CPU 1 | same core as the loop, on purpose (FR7) |
 | `gateway` | `SCHED_RR` | 12 | CPU 0 (`0x1`) | off the proof core |
 | contrast run only: `control_loop` | `SCHED_RR` | 10 | CPU 1 | equal to the AI (FR8, AC4) |
 
 - The VM needs at least 2 vCPUs. CPU 0 keeps the system and the gateway; CPU 1 holds the whole control path plus the AI. Putting the drivers on CPU 1 too makes the AC3 proof stronger: everything competes on one core, and the loop still wins.
-- Pinning uses `ThreadCtl(_NTO_TCTL_RUNMASK, (void *)mask)` in each process at start (before any other thread is created).
+- **Pinning must cover every thread.** `ThreadCtl(_NTO_TCTL_RUNMASK, ...)` pins only the calling thread; threads created later use the *inherit* mask. Each process therefore calls `ThreadCtl(_NTO_TCTL_RUNMASK_GET_AND_SET_INHERIT, ...)` first, before it creates any thread (resource manager pool threads and burn threads included). Otherwise a burn thread could run on CPU 0 and AC3 would pass for the wrong reason. The AC3 trace must show every HoldLine thread on CPU 1.
+- **No background work at base priority on CPU 1.** A driver thread at priority 10 competes with the priority-10 AI burn. So the drivers do no periodic work of their own: `sensor_mgr` computes the simulated physics lazily from `CLOCK_MONOTONIC` inside each `io_read`, and `pump_mgr` evaluates expiry and the volume cap lazily (section 4, step 6). Any thread a driver must have (e.g. a QPLMS heartbeat) runs at priority 20, above the AI.
+- **Contrast run (AC4) needs 2 or more burn threads.** QNX `SCHED_RR` gives a 4 ms time slice (4 × the 1 ms clock period). With one burn thread at equal priority, the loop waits at most one slice, 4 ms, which is under `D` = 5 ms, so the contrast would show *no* misses. Two burn threads make the wait up to 8 ms.
+- Every thread gets a name (`pthread_setname_np()`), so `tracelogger` shows `control_loop/tick`, `ai/burn-1` and so on (FR7).
 - The priority for the contrast run comes from a command-line option (`--contrast`), so the same binary runs both cases.
 
 ## 3. Channels and message rules (goal 4)
@@ -37,6 +40,16 @@ QNX priorities: a higher number wins. Unprivileged processes may use 1–63 by d
   - command messages from the gateway (type `HL_MSG_CMD`). It replies at once with the clamp result; it never blocks on the gateway.
 - Only `gateway` may connect to the loop's channel (secpol `channel connect` rule, Stage 4). The AI never sends commands. Advisories go AI → `gateway` → dashboard → operator Confirm → `gateway` → loop.
 - The AI publishes advisories through its own path `/dev/advisor`. The gateway opens it and reads it. So the AI only connects to `/dev/sensor` (FR5), and nothing connects from the AI to the gateway.
+- **Only `control_loop` may connect to `/dev/pump`.** The secpol `channel connect` rules deny it to `gateway`, `ai_advisor` and `chaos`. Otherwise a gateway bug could write the pump and skip the clamp (goal 3). A denied connect fails with `EPERM`; the AC6 check accepts `EPERM` or `EACCES` and logs which one.
+
+Connection map (secpol `channel connect`):
+
+| From \ To | loop channel | `/dev/pump` | `/dev/sensor` | `/dev/advisor` | telemetry shm |
+|---|---|---|---|---|---|
+| `control_loop` | n/a | yes | yes | no | write |
+| `gateway` | yes | **no** | no | yes | read |
+| `ai_advisor` | no | **no** (AC6) | yes | n/a (owner) | no |
+| `chaos` | no | **no** | no | no | no |
 
 ## 4. One tick, step by step
 Period `T` = 10 ms (tune after gate G2). The timer is `timer_create(CLOCK_MONOTONIC)` with a `SIGEV_PULSE` sigevent at priority 50, armed as periodic with an absolute start time `t0`.
@@ -45,23 +58,25 @@ Period `T` = 10 ms (tune after gate G2). The timer is `timer_create(CLOCK_MONOTO
 
 On each tick pulse:
 1. `wake = clock_gettime(CLOCK_MONOTONIC)`. The pulse is taken as tick `last_n + 1` (tick 0 first). `lateness = wake - e_(last_n+1)`; it may be negative (early wake) or larger than `T` (stall).
-   - Lateness below `-T/2`: a queued duplicate pulse. Run the control work (harmless) but record no statistics.
+   - Lateness below `-T/2`: a queued duplicate pulse (QNX queues every timer pulse; they are not merged). **Skip the whole tick**: no driver I/O, no state machine step, no statistics. Running it would read the same sample back to back, which looks stale (false DEGRADED_SAFE), or, if the driver makes a fresh sample per read, gives 3 "good samples" in microseconds (premature recovery). In code: `hl_jitter_wake()` first, `continue` on `dup`, `hl_jitter_done()` after the work.
    - Lateness of `k*T` or more: `k` ticks were skipped; each counts as a missed deadline, and this wake is tick `last_n + 1 + k`.
    - Do not compute `n` as `(wake - t0) / T`: a wake 1 ns early would then look like a duplicate, and a 15 ms stall would report 5 ms.
 2. `TraceEvent()` user event `HL_TE_TICK_START`.
-3. Read one sample from `/dev/sensor` with a kernel timeout: `timer_timeout()` with `_NTO_TIMEOUT_SEND | _NTO_TIMEOUT_REPLY` and `HL_SENSOR_TIMEOUT` = 2 ms, then `read()` (**verify on VM** that the timeout covers the `read()` message).
+3. Read one sample from `/dev/sensor` under a kernel timeout.
+   - **`timer_timeout()` is one-shot:** it covers only the *next* blocking kernel call and is then cleared. So the loop computes one absolute deadline per IPC budget (`sensor_deadline = wake + 2 ms`) and arms `timer_timeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_SEND | _NTO_TIMEOUT_REPLY, ..., TIMER_ABSTIME)` again **immediately before each blocking call** (`open()`, `read()`). If `now ≥ deadline` before a call, the call is not made and the sample counts as bad.
+   - **The timeout only frees the loop if the driver answers the unblock.** When the timeout fires while the loop is REPLY-blocked, the kernel sends the server a `_PULSE_CODE_UNBLOCK` pulse, and the loop stays blocked until the server replies. A single-threaded driver stuck inside its handler would therefore hold the loop forever. So both drivers (a) use a resource-manager **thread pool** (2+ threads), so another thread takes the unblock pulse and replies `ETIMEDOUT` through `iofunc_unblock_default`, and (b) keep every handler non-blocking and O(1) (no sleeps, no locks held across calls, no I/O).
 4. The sample is good only if all are true: the call returned in time, the size is right, the sequence number grew, and the sample timestamp is at most `T` old.
-   A killed `sensor_mgr` makes the call fail (expected `EBADF`/`ESRCH`; **verify on VM**). After a failure, the loop closes the fd and tries to reopen `/dev/sensor` on the next ticks. The reopen and the read **share one 2 ms budget** per tick (one `timer_timeout()` deadline, not two). If the open uses it up, the tick counts as a bad sample.
+   A killed `sensor_mgr` makes the call fail (`ESRCH` for a dead server, `EBADF` for a destroyed channel; sourced from the Antigravity review, confirm on the VM). After a failure, the loop closes the fd and tries to reopen `/dev/sensor` on the next ticks. The reopen and the read **share one 2 ms budget** per tick (the same absolute deadline, re-armed before each call). If the open uses it up, the tick counts as a bad sample.
 5. Feed `{sensor_ok, sample, pump_ok, wake}` to the pure state machine (`qnx/common/state.c`). It returns the pump command: rate, `expire_ns` and `cap_nl`, plus any state change.
-6. Write the command to `/dev/pump` (`devctl`) under `timer_timeout()` = 2 ms. A failed write sets `pump_ok = false` for the next tick.
+6. Write the command to `/dev/pump` (`devctl`) with its own absolute deadline (`wake + 4 ms`), re-armed just before the call. `devctl()` returns `EOK` (0) or an error number directly and does **not** set `errno`, so the check is `devctl(...) != EOK`. A failed write sets `pump_ok = false` for the next tick.
    `pump_mgr` must enforce the command itself:
-   - **Expiry (watchdog):** `expire_ns` = tick time + 2T. If no new command arrives by then, the pump goes to 0. A stalled or dead loop therefore stops the pump within 2T, instead of running the last rate forever.
+   - **Expiry (watchdog):** `expire_ns` = tick time + 2T. If no new command arrives by then, the pump goes to 0. A stalled or dead loop therefore stops the pump within 2T, instead of running the last rate forever. The check is lazy (done on every `devctl` and every status read, from `CLOCK_MONOTONIC`), so it needs no timer thread that the AI burn could starve.
    - **Volume cap:** during a bolus, `cap_nl` = remaining bolus volume. The pump stops the bolus at that volume even if the next tick is late. Outside a bolus, `cap_nl` = -1 (no cap).
-   - The state machine's dose accounting models exactly this behaviour, so the logged "delivered" volume matches what the pump does.
+   - The state machine's dose accounting models this behaviour from the tick's wake time. The pump receives the command up to 2 ms later (after the sensor budget), so the model can run ahead of the pump by up to 2 ms of flow per command. The logged "delivered" volume is therefore an **upper bound** of what the pump delivers, which is the safe side for the AC2 overdose check.
 7. Update telemetry (section 7). `TraceEvent()` user event `HL_TE_TICK_END`.
 8. `done = clock_gettime()`. **Deadline miss** if `done > e_n + D`, with `D` = `T/2` = 5 ms, or if the tick was skipped (step 1). Each miss emits `HL_TE_DEADLINE_MISS` and increments the counter.
 
-The worst-case work per tick is the sensor budget (2 ms, open and read together) plus the pump write (2 ms) plus pure compute. That is 4 ms, less than `D` = 5 ms, so a dead or hung driver cannot cause a missed deadline by itself (goal 1). An earlier draft gave open and read 2 ms each (6 ms > D); the shared budget fixes that.
+The worst-case work per tick is the sensor budget (2 ms, open and read together) plus the pump write (until `wake + 4 ms`) plus pure compute. That is about 4 ms, less than `D` = 5 ms. A dead or hung driver cannot cause a missed deadline by itself (goal 1) **only if** the conditions above hold: the deadline is re-armed before every call, and the drivers have a thread pool that answers the unblock pulse. An earlier draft gave open and read 2 ms each (6 ms > D), and assumed one `timer_timeout()` covers several calls; both were wrong.
 
 ## 5. Pulse codes, messages and trace events
 Command, result and profile types live in `qnx/common/proto.h` (pure C). The pulse, message and trace codes below need `<sys/neutrino.h>`, so they go in a QNX-only header in Stage 3.
@@ -89,7 +104,14 @@ All doses are integers, so there are no float or NaN cases:
 Delivered volume per tick = `rate_ulh * dt_ns / 3600000000` nL, i.e. `(µL/h × ns × 1000 nL/µL) / (3.6e12 ns/h)`. The remainder is carried to the next tick, so rounding never loses or invents volume.
 
 ## 7. Telemetry without blocking the loop
-`control_loop` writes a snapshot to shared memory `/holdline_telemetry` (`shm_open`, mode 0640) with a sequence lock: sequence odd while writing, even when done, with C11 `atomic_thread_fence`. `gateway` reads it at 20 Hz and retries when the sequence is odd or changed. The loop never waits for a reader. Telemetry holds: state, rate, delivered nL, last pressure, lateness and period histograms, miss count, last clamp, tick count.
+`control_loop` writes a snapshot to shared memory `/holdline_telemetry` with a **sequence lock** (a counter the writer makes odd while it writes and even when done, so a reader can tell a torn read and retry). The loop never waits for a reader.
+- The counter is `_Atomic uint32_t seq` (with a `static_assert` that it is lock-free); the payload copy is fenced with `atomic_thread_fence(memory_order_release)` by the writer and `memory_order_acquire` by the reader. A plain `uint32_t` with fences is a data race in C17 and lets the compiler keep `seq` in a register.
+- Setup order: `shm_open`, `ftruncate` to the full size, write `seq = 0` and a zero payload, and only then publish (e.g. a ready flag). A reader that maps the object before `ftruncate` would get `SIGBUS`.
+- On start, `control_loop` resets `seq` to even, so a crash in the middle of a write (odd `seq`) does not block readers after a QPLMS restart.
+- `gateway` reads at 20 Hz and tries at most 3 times per read when `seq` is odd or changed; then it reports "telemetry busy" for that cycle instead of spinning.
+- Access: mode 0640 with a shared group for `control_loop` (owner, writes) and `gateway` (group, reads), plus the matching secpol rule for `/dev/shmem/holdline_telemetry` (exact syntax to check on the VM).
+
+Telemetry holds: state, rate, delivered nL, last pressure, lateness and period histograms, miss count, last clamp, tick count, `last_sensor_ok`, `last_pump_ok`.
 
 ## 8. Drug profile and clamp rules (FR4, AC5)
 Profile fields: `id`, `name`, `min_rate_ulh`, `max_rate_ulh`, `bolus_rate_ulh`, `max_bolus_ul`, `bolus_lockout_s`, `stop_on_fault`.
@@ -116,7 +138,7 @@ A bolus runs at the profile's `bolus_rate_ulh` until its volume is delivered; th
 
 ## 9. State machine
 States: `IDLE`, `RUNNING`, `DEGRADED_SAFE`, `ALARM`.
-Constants: `HL_RECOVER_GOOD` = 3 good samples in a row; `HL_DEGRADED_MAX` = 5 s; `HL_FLAP_MAX` = 3 entries into DEGRADED_SAFE per `HL_FLAP_WINDOW` = 10 s; `HL_OCCLUSION_PA` = 80 kPa (synthetic).
+Constants: `HL_RECOVER_GOOD` = 3 good samples in a row; `HL_DEGRADED_MAX` = 5 s; `HL_FLAP_MAX` = 3 entries into DEGRADED_SAFE per **sliding** `HL_FLAP_WINDOW` = 10 s (a ring of the last 3 entry times; a fixed window that resets every 10 s misses bursts across its edge); `HL_OCCLUSION_PA` = 80 kPa (synthetic).
 
 | From | Event | To | Pump output and actions |
 |---|---|---|---|
@@ -125,18 +147,23 @@ Constants: `HL_RECOVER_GOOD` = 3 good samples in a row; `HL_DEGRADED_MAX` = 5 s;
 | RUNNING | `SET_RATE` passes clamp | RUNNING | new basal |
 | RUNNING | `BOLUS` passes clamp | RUNNING | bolus_rate until the bolus volume is delivered, then basal |
 | RUNNING | sensor sample not good | DEGRADED_SAFE | cancel the bolus; hold basal, or 0 if `stop_on_fault`; raise alarm flag |
-| RUNNING | sensor sample not good, and this is the 4th entry within 10 s | ALARM | 0 (a flapping sensor would otherwise never reach the 5 s timeout) |
+| RUNNING | sensor sample not good, and this is the 4th entry within the last 10 s | ALARM | 0 (a flapping sensor would otherwise never reach the 5 s timeout) |
 | RUNNING / DEGRADED_SAFE | pump write failed | ALARM | cancel the bolus; write 0 on every tick (the first write that succeeds again shows the driver is back) |
 | RUNNING / DEGRADED_SAFE | pressure ≥ `HL_OCCLUSION_PA` | ALARM | 0 |
-| DEGRADED_SAFE | `HL_RECOVER_GOOD` good samples in a row and pump good | RUNNING | basal (the bolus stays cancelled) |
-| DEGRADED_SAFE | longer than `HL_DEGRADED_MAX` | ALARM | 0 |
+| DEGRADED_SAFE | `HL_RECOVER_GOOD` good samples in a row and pump good, drug **not** `stop_on_fault` | RUNNING | basal (the bolus stays cancelled) |
+| DEGRADED_SAFE | `HL_RECOVER_GOOD` good samples in a row, `stop_on_fault` drug | DEGRADED_SAFE | 0; waits for an operator `RESUME` (decision D2: a stopped potent drug never restarts by itself) |
+| DEGRADED_SAFE | `RESUME` (operator or dashboard), `stop_on_fault` drug, `HL_RECOVER_GOOD` good samples, pump good | RUNNING | basal |
+| DEGRADED_SAFE | longer than `HL_DEGRADED_MAX` without recovery or `RESUME` | ALARM | 0 |
 | ALARM | `RESUME`, sensor good, pump good, pressure below limit | RUNNING | basal |
 | ALARM | `RESUME` otherwise | ALARM | REJECTED |
 | any | `STOP` | IDLE | 0, bolus cancelled |
 | IDLE | sensor or pump not good | IDLE | 0; readiness shows in telemetry (`last_sensor_ok`, `last_pump_ok`); `START` is refused until both are good |
 
 Rules:
-- `SET_RATE` and `BOLUS` are refused outside RUNNING. `SET_PROFILE` is refused outside IDLE (C8).
+- `SET_RATE` and `BOLUS` are refused outside RUNNING. `SET_PROFILE` is refused outside IDLE (C8). `RESUME` is refused for `AI_CONFIRMED` (C11).
+- The bolus lockout (C10) survives `STOP`, `SET_PROFILE` and `START`: reloading a profile does not reset it. The loaded profile's `bolus_lockout_s` applies.
+- Volume from an old bolus command that is still flowing counts toward that old bolus, never toward a new one (each command carries a bolus generation number).
+- The AC2 demo uses SYN-A (hold rate, recovers by itself); SYN-B (`stop_on_fault`) shows the RESUME path.
 - Every state change emits `HL_TE_STATE` and a log line.
 - A tick time earlier than the last one (should never happen with `CLOCK_MONOTONIC`) is clamped to the last time and sets the `CLOCK` alarm bit, so no volume is counted twice.
 - A QPLMS component in `FAULT` (max tries reached) shows up here as a driver that never returns: DEGRADED_SAFE, then ALARM after 5 s. The gateway adds the QPLMS status to the dashboard if QPLMS exposes it (**verify on VM**, Stage 4).
@@ -155,8 +182,13 @@ Per tick the loop records:
 - QNX-only code (channels, timers, `ThreadCtl`, `TraceEvent`, resource managers) stays in the process folders and calls `qnx/common`.
 
 ## 12. Open points to check on the VM (Stage 1 and 3)
-- Default unprivileged priority ceiling (63?).
-- `timer_timeout()` covering `read()` and `open()` on a resource manager.
-- Errno after the server process is killed.
-- Priority inversion at `sensor_mgr`: when it is serving the AI (priority 10) and the loop (50) sends, the kernel should boost the server to 50. If it does not, the loop waits for one AI request (a few µs). Measure this in the AC3 run, or give `sensor_mgr` a second thread.
+Antigravity's review (2026-12-01) cited QNX 8.0 docs for most of these; they are **sourced, not yet run**.
+- Default unprivileged priority ceiling 63 (`procnto -P`).
+- `timer_timeout()` with `TIMER_ABSTIME`, re-armed per call, on `open()`, `read()` and `devctl()` to a resource manager; the unblock path through a thread-pool driver (`iofunc_unblock_default` replying `ETIMEDOUT`).
+- Errno after the server is killed (`ESRCH` / `EBADF`), and how long `open()` fails during a QPLMS restart.
+- Priority inheritance at a busy `sensor_mgr` (the review says the kernel boosts a busy server when a higher-priority client sends). Measure it in the AC3 run.
+- That timer pulses queue (not merge) after a stall, and that skipping dup ticks behaves as designed.
+- `_NTO_TCTL_RUNMASK_GET_AND_SET_INHERIT` covers pool and burn threads (check CPU residency in the trace).
+- `SCHED_RR` slice of 4 ms, and that 2 burn threads make the AC4 contrast miss.
+- The secpol denial errno for `/dev/pump` (`EPERM` expected) and the rule syntax for the telemetry shared memory.
 - Whether VMware on top of Hyper-V keeps lateness under `D`. If not: raise `T` and record the measured numbers (spec VM caveat).
