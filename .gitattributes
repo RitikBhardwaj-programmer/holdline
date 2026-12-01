@@ -1,0 +1,2 @@
+# Files go to the QNX target (sh, secpol, plms configs): keep LF everywhere.
+* text=auto eol=lf
