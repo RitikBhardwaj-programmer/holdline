@@ -1,0 +1,91 @@
+# Plan: HoldLine build
+
+Spec: `.claude/specs/holdline.md` (approved by the user 2026-11-29). The ACs there define done.
+Deadline: 2026-12-16 00:30 IST (2026-12-15 14:00 ET). Target finish: 2026-12-14.
+
+## Goal
+A simulated infusion-pump controller on QNX 8.0 in a VM, built to show five guarantees live and in traces:
+- isolated drivers (resource managers) that restart on their own (QPLMS),
+- a fixed-priority control loop pinned to one core next to an AI advisor that cannot affect it,
+- a drug-limit clamp on QNX,
+- a security policy that stops the AI from writing the pump,
+- a host bedside dashboard with a chaos panel.
+
+## User actions needed (Claude cannot do these: they need your accounts or licences)
+1. Create or sign in to a myQNX account and get the free non-commercial **QNX SDP 8.0** licence (QNX Everywhere). Install it with QNX Software Center.
+2. Install a hypervisor (open question Q1; VMware Workstation Pro, free for personal use, is my recommendation).
+3. Approve downloads as they come up. I will name each file and its source first.
+
+## Stack and new dependencies (need approval, part of this plan)
+- QNX side: C17 with `qcc`, the QNX SDP 8.0 libraries only (resmgr, iofunc, secpol, tracelog). No third-party C libraries.
+- Host bridge: Node 24 plus the `ws` package (MIT). The browser cannot open raw TCP, so the bridge turns the QNX gateway's TCP link into a WebSocket. This is a small host process; the spec said "no backend except gateway", so this is a stated deviation.
+- Dashboard: `vite` + `typescript`, with charts drawn by hand on canvas.
+
+## Files
+- `qnx/common/`: `clamp.c`, `state.c` (RUNNING / DEGRADED_SAFE / ALARM), `jitter.c`, `proto.h` (message and pulse codes), `log.c`.
+- `qnx/pump_mgr/`, `qnx/sensor_mgr/`: resource managers using `secpol_resmgr_attach()`, with simulated physics.
+- `qnx/control_loop/`: timer pulse, `SCHED_FIFO`, `ThreadCtl(_NTO_TCTL_RUNMASK)`, sample deadline check, `TraceEvent()` markers.
+- `qnx/ai_advisor/`: rule-based occlusion trend (Q2 Recommended); reads `/dev/sensor` only.
+- `qnx/gateway/`: TCP server for telemetry out and operator commands in.
+- `qnx/chaos/`: demo-only, built only with `-DHOLDLINE_CHAOS`.
+- `qnx/tests/`: unit tests for clamp, state and jitter. Run on the host with MSYS2 gcc (`scripts/test-host.sh`, as spec AC9 says); also built with `qcc` and run on the VM once the SDP exists.
+- `system/plms.conf` (QPLMS launcher spec), `system/secpol.txt` (compiled with `secpolcompile`), image build files, `scripts/` (deploy over ssh/scp, trace capture).
+- `host/bridge/` (Node, `ws`), `host/dashboard/` (Vite).
+- `docs/codelab.md`, `docs/evidence-map.md` (where every QNX API, policy and config lives), `README.md`, `LICENSE` (MIT).
+
+## Stages (each ends with checks green and a commit)
+0. **Setup.** `git init` and the folder layout. Install the SDP and hypervisor (user actions above). Build the VM image with `mkqnximage` and confirm ssh/scp from Windows to the VM.
+1. **Gates G1–G4 (stop if G1 fails).**
+   - G1: hello resource manager and a trivial `secpolcompile` policy.
+   - G2: 10 ms loop jitter for 60 s, idle and under load.
+   - G3: QPLMS restarts a killed process.
+   - G4: linear tracelogger capture opens with thread names.
+   - Record the numbers in `docs/vm-notes.md`.
+2. **Real-time core design** (most important; silent failure). Write down:
+   - priorities and the core mask,
+   - pulse codes and the deadline window,
+   - the state machine table with every transition,
+   - the clamp rules and the "stop on fault" drug flag.
+
+   Then write `qnx/common` and its unit tests (AC9).
+3. **Drivers + control loop.** `pump_mgr`, `sensor_mgr`, `control_loop`, heartbeat → DEGRADED_SAFE, and the clamp wired in (AC2, AC5 logic).
+4. **QPLMS + secpol + AI + gateway + chaos.**
+   - `plms.conf` with `repair = RESTART` and monitors (AC1, AC2).
+   - Policy rules: per-process types, `channel connect`, `allow_attach`.
+   - The AI's denied open of `/dev/pump`, plus the no-policy contrast (AC6).
+   - Advisor with Confirm only (AC7), gateway, chaos actions.
+5. **Bridge + dashboard.** Rate chart, period histogram, state and restart badges, clamp log, AI banner, chaos panel, "link lost" (AC8). Check it in the browser pane.
+6. **Proof runs.** A 30 s saturation run with 0 missed deadlines (AC3), the equal-priority contrast run (AC4), and traces saved in `docs/traces/` with screenshots.
+7. **Ship.**
+   - README with the QNX version, target, toolchain and evidence map (AC10).
+   - `docs/codelab.md`, published (ask before publishing anywhere).
+   - Video script for under 3 minutes (AC11) and Devpost text.
+   - Ask before creating the public repo and pushing. The user records the video and submits.
+
+## Progress
+- 2026-12-01: licence pending (myQNX profile check, about 2 h). Done before it, out of plan order: repo init and layout; Stage 2 design draft `docs/rt-design.md`; `qnx/common` (clamp, druglib, state, jitter) with host tests (8.4 M checks pass; 25 of 25 hand mutants caught). An independent Opus review found 2 high issues (bolus overshoot on a loop stall; limits sent by the UI), now fixed with a pump command expiry + volume cap (pump_mgr must enforce them in Stage 3) and a drug library on QNX. Stage 0 installs and Stage 1 gates are next once the licence arrives.
+
+## Risks
+- **G1 fails** (SDP or licence install, VM networking, Windows toolchain). Fallback: QEMU in WSL2, as in QNX's blog. If that fails too, decide with the user.
+- **VM jitter too high for 10 ms.** Raise the period, and state the measured numbers honestly.
+- **Secpol grammar errors are easy to make.** Mitigation: start from the doc examples, and test denial and allowance separately.
+- **QPLMS ignores processes not started by `exec` in its main task.** All processes must be started that way, never through `daemon()`.
+- **Overlap with Lockout (due Dec 12) and HackOdisha (Dec 11–13).** Plan: Stage 0–1 by Dec 1 (so the VM risk shows early), Stages 2–4 Dec 2–8, Stage 5 Dec 9–10, Stages 6–7 Dec 13–14. Cut first: the codelab page, then the contrast-run polish.
+
+## Verification
+- Unit tests on the VM (`qnx/tests`), `qcc` builds with `-Wall -Werror`.
+- Scripted chaos runs with log checks for AC2–AC8.
+- Trace files for AC3 and AC4.
+- At the end, go through AC1–AC11 one by one.
+
+## Routing card
+| Phase | Agent | Model | Effort | Why |
+|---|---|---|---|---|
+| Setup + gates (Stages 0–1) | main session, with the user in the loop | opus | medium | licences, installs and VM debugging need the user and fast judgement |
+| Real-time core design (Stage 2 design) | main session | opus | high | priorities, deadlines and safety states fail silently |
+| Build Stages 2–5 from the design | new session from this plan | sonnet | medium | clear spec, C and terminal work, failures are loud (tests, logs) |
+| Dashboard UI (Stage 5) | Antigravity (optional) | n/a | n/a | separate module with a short brief, outside the Claude quota |
+| Review of the C diff before ship | subagent + Codex `exec -s read-only` | opus / n/a | high | concurrency and safety logic: two independent sets of eyes |
+Codex handoffs: read-only review before Stage 7.
+Antigravity handoffs: optional dashboard build (Stage 5).
+Switch needed: build in a new session at sonnet/medium after the Stage 2 design.

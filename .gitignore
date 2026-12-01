@@ -1,0 +1,25 @@
+# host side
+node_modules/
+dist/
+coverage/
+*.log
+.env
+.env.*
+
+# QNX build output
+*.o
+*.a
+build/
+qnx/**/x86_64/
+*.kev
+!docs/traces/*.kev
+
+# VM images (large, rebuilt with mkqnximage)
+vm/
+*.vmdk
+*.vmx
+*.iso
+
+# local tooling
+.claude/settings.local.json
+.handoff/
