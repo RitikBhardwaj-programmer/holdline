@@ -5,6 +5,7 @@
 #define HOLDLINE_QNX_H
 
 #include <devctl.h>
+#include <stdio.h>
 #include <errno.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -47,6 +48,17 @@
 #define HL_TE_DEADLINE_MISS 3
 #define HL_TE_STATE 4
 #define HL_TE_CLAMP 5
+
+/* QPLMS starts a process without a terminal and `stdout` is not usable in its
+ * config (docs/vm-notes.md), so every process can append its output to a file. */
+static inline int hl_redirect_stdio(const char *path)
+{
+    if (freopen(path, "a", stdout) == NULL || freopen(path, "a", stderr) == NULL) {
+        return -1;
+    }
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    return 0;
+}
 
 static inline void hl_trace(int code, int a, int b)
 {
@@ -130,6 +142,53 @@ typedef struct {
 
 #define HL_DCMD_PUMP_SET __DIOTF(_DCMD_MISC, 0x40, hl_pump_io)
 #define HL_DCMD_PUMP_GET __DIOF(_DCMD_MISC, 0x41, hl_pump_io)
+
+/* ---- /dev/sensor test hook (chaos: occlusion ramp) ---- */
+/* arg 0 = normal triangle wave, 1 = pressure ramps up 5 kPa/s from the
+ * current value (the AI rule fires, then the loop alarms at 80 kPa). */
+#define HL_DCMD_SENSOR_INJECT __DIOT(_DCMD_MISC, 0x42, int32_t)
+#define HL_OCCLUSION_RAMP_PA_S 5000
+
+/* ---- /dev/advisor (ai_advisor, rt-design.md sections 2 and 3) ---- */
+#define HL_DEV_ADVISOR "/dev/advisor"
+#define HL_DEV_CHAOS "/dev/chaos"
+#define HL_GW_PORT 9750
+
+enum { HL_ADV_NONE = 0, HL_ADV_OCCLUSION_TREND = 1 };
+
+/* A read returns the newest advisory. `id` grows by 1 per new advisory
+ * (0 = none yet); `active` is 1 while the condition holds. The AI only
+ * recommends: rec_cmd/rec_value is what a Confirm would send (rule C11:
+ * STOP or SET_RATE only). It never sends anything itself. */
+typedef struct {
+    uint64_t id;
+    int64_t t_ns;
+    int32_t kind;
+    int32_t active;
+    int32_t rec_cmd;     /* hl_cmd_kind */
+    int32_t rec_value;
+    int32_t pressure_pa;
+    int32_t slope_pa_s;
+} hl_advisory;
+
+/* ai_advisor control (devctl on /dev/advisor), used by the gateway chaos hooks */
+enum { HL_ADV_OP_TRY_PUMP = 1, HL_ADV_OP_BURN_RR = 2, HL_ADV_OP_BURN_FIFO50 = 3, HL_ADV_OP_BURN_OFF = 4 };
+typedef struct {
+    int32_t op;
+    int32_t arg;     /* burn: number of threads */
+    int32_t result;  /* TRY_PUMP: 0 = open succeeded, else the errno */
+    int32_t pad;
+} hl_adv_ctl;
+#define HL_DCMD_ADV_CTL __DIOTF(_DCMD_MISC, 0x50, hl_adv_ctl)
+
+/* chaos process (/dev/chaos), built only with -DHOLDLINE_CHAOS */
+enum { HL_CHAOS_KILL_SENSOR = 1, HL_CHAOS_OCCLUDE = 2, HL_CHAOS_OCCLUDE_OFF = 3 };
+typedef struct {
+    int32_t op;
+    int32_t result;  /* 0 = done, else errno */
+    int64_t t_ns;    /* CLOCK_MONOTONIC when the action was done */
+} hl_chaos_io;
+#define HL_DCMD_CHAOS __DIOTF(_DCMD_MISC, 0x60, hl_chaos_io)
 
 /* ---- control_loop message ---- */
 typedef struct {

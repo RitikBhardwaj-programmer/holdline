@@ -70,8 +70,8 @@ int main(int argc, char **argv)
         pid_t now = server_pid(path);
         if (now != -1 && now != old) {
             const int64_t dt = now_ns() - t0;
-            printf("g3: old pid %d, new pid %d, restart %lld.%03lld ms\n", (int)old, (int)now,
-                   (long long)(dt / 1000000), (long long)(dt / 1000 % 1000));
+            printf("g3: old pid %d, new pid %d, restart %lld.%03lld ms, kill_t_ns=%lld\n", (int)old, (int)now,
+                   (long long)(dt / 1000000), (long long)(dt / 1000 % 1000), (long long)t0);
             return 0;
         }
         if (now_ns() > limit) {

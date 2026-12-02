@@ -5,7 +5,7 @@
  *   - cap: a command stops at cap_nl of volume (bolus never overshoots).
  * No timer thread, so the AI burn cannot starve it.
  *
- *   pump_mgr [-p path] [-c cpu] */
+ *   pump_mgr [-p path] [-c cpu] [-H]    (-H: QPLMS heartbeat thread, priority 20) */
 #include <errno.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -19,7 +19,7 @@
 #include <sys/iofunc.h>
 #include <sys/resmgr.h>
 
-#include "../hl_qnx.h"
+#include "../hl_rm.h"
 
 static resmgr_connect_funcs_t g_connect;
 static resmgr_io_funcs_t g_io;
@@ -159,14 +159,21 @@ int main(int argc, char **argv)
     const char *path = HL_DEV_PUMP;
     unsigned cpu = HL_PROOF_CPU;
     int opt;
-    while ((opt = getopt(argc, argv, "p:c:")) != -1) {
+    const char *logfile = NULL;
+    bool hb = false;
+    while ((opt = getopt(argc, argv, "p:c:Ho:")) != -1) {
         switch (opt) {
         case 'p': path = optarg; break;
         case 'c': cpu = (unsigned)atoi(optarg); break;
+        case 'H': hb = true; break;
+        case 'o': logfile = optarg; break;
         default:
-            fprintf(stderr, "usage: %s [-p path] [-c cpu]\n", argv[0]);
+            fprintf(stderr, "usage: %s [-p path] [-c cpu] [-H] [-o log]\n", argv[0]);
             return 2;
         }
+    }
+    if (logfile != NULL && hl_redirect_stdio(logfile) != 0) {
+        return 1;
     }
     (void)pthread_setname_np(pthread_self(), "pump_mgr");
     if (hl_pin_inherit(cpu) == -1) {
@@ -203,7 +210,7 @@ int main(int argc, char **argv)
     memset(&rattr, 0, sizeof rattr);
     rattr.nparts_max = 1;
     rattr.msg_max_size = 2048;
-    if (resmgr_attach(dpp, &rattr, path, _FTYPE_ANY, 0, &g_connect, &g_io, &g_attr) == -1) {
+    if (hl_attach(dpp, &rattr, path, &g_connect, &g_io, &g_attr) == -1) {
         fprintf(stderr, "pump_mgr: attach %s: %s\n", path, strerror(errno));
         return 1;
     }
@@ -224,6 +231,9 @@ int main(int argc, char **argv)
     if (tpp == NULL) {
         perror("thread_pool_create");
         return 1;
+    }
+    if (hb) {
+        (void)hl_hb_start("pump");
     }
     printf("pump_mgr: %s attached, pid %d, cpu %u, FIFO %d, pool 2..8\n", path,
            (int)getpid(), cpu, HL_DRIVER_PRIO);

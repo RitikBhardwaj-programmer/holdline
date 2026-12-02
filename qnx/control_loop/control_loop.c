@@ -2,9 +2,10 @@
  * SCHED_FIFO 50 on CPU 1. One thread takes the tick pulse, the shutdown
  * pulse and command messages from one fixed-priority channel.
  *
- *   control_loop [-s seconds] [-t period_us] [-p prio] [-c cpu] [-T] [-i]
+ *   control_loop [-s seconds] [-t period_us] [-p prio] [-c cpu] [-T] [-i] [-o logfile]
  *   -s 0 (default) runs until SIGTERM/SIGINT.  -T adds TraceEvent calls.
- *   -i adds a FIFO 1 spinner thread so the CPU never halts. */
+ *   -i adds a FIFO 1 spinner thread so the CPU never halts.
+ *   -o appends stdout and stderr to a file (QPLMS starts us without a terminal). */
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
@@ -32,7 +33,7 @@ typedef struct {
     int64_t x;
 } log_rec;
 
-#define LOG_N 512
+#define LOG_N 4096 /* review finding 9: a contrast run floods it with misses */
 static log_rec g_ring[LOG_N];
 static _Atomic uint32_t g_head, g_tail;
 static _Atomic uint32_t g_dropped;
@@ -72,9 +73,9 @@ static void log_print(const log_rec *r)
     case LOG_CMD:
         /* a = kind, b = result kind, c = reason; x packs requested and applied */
         printf("t_ns=%lld CMD kind=%d -> %s why=%d requested=%d applied=%d\n", t, r->a,
-               res_name(r->b), r->c, (int)(r->x >> 32), (int)(int32_t)(r->x & 0xffffffff));
+               res_name(r->b), r->c, (int)(int32_t)((uint64_t)r->x >> 32), (int)(int32_t)(r->x & 0xffffffff));
         if (r->b == HL_RES_CLAMPED) {
-            printf("t_ns=%lld CLAMP requested=%d applied=%d\n", t, (int)(r->x >> 32),
+            printf("t_ns=%lld CLAMP requested=%d applied=%d\n", t, (int)(int32_t)((uint64_t)r->x >> 32),
                    (int)(int32_t)(r->x & 0xffffffff));
         }
         break;
@@ -338,7 +339,8 @@ int main(int argc, char **argv)
     long period_us = (long)(HL_PERIOD_NS / 1000);
     unsigned cpu = HL_PROOF_CPU;
     int opt;
-    while ((opt = getopt(argc, argv, "s:t:p:c:Ti")) != -1) {
+    const char *logfile = NULL;
+    while ((opt = getopt(argc, argv, "s:t:p:c:Tio:")) != -1) {
         switch (opt) {
         case 's': seconds = atoi(optarg); break;
         case 't': period_us = atol(optarg); break;
@@ -346,14 +348,18 @@ int main(int argc, char **argv)
         case 'c': cpu = (unsigned)atoi(optarg); break;
         case 'T': g_trace = true; break;
         case 'i': g_idle_spin = true; break;
+        case 'o': logfile = optarg; break;
         default:
             fprintf(stderr, "usage: %s [-s sec] [-t period_us] [-p prio] [-c cpu] [-T]\n", argv[0]);
             return 2;
         }
     }
-    if (seconds < 0 || period_us <= 0 || g_prio < 1 || g_prio > 63) {
+    if (seconds < 0 || period_us <= 0 || g_prio < 1 || g_prio > 63 || cpu >= 32) {
         fprintf(stderr, "control_loop: bad arguments\n");
         return 2;
+    }
+    if (logfile != NULL && (freopen(logfile, "a", stdout) == NULL || freopen(logfile, "a", stderr) == NULL)) {
+        return 1;
     }
     const int64_t period = (int64_t)period_us * 1000;
     (void)pthread_setname_np(pthread_self(), "control_loop/tick");
@@ -511,7 +517,7 @@ int main(int argc, char **argv)
                     }
                 }
                 log_push(LOG_CMD, (int)buf.cmd.cmd.kind, (int)r.kind, (int)r.why,
-                         ((int64_t)r.requested << 32) | (uint32_t)r.applied);
+                         (int64_t)(((uint64_t)(uint32_t)r.requested << 32) | (uint32_t)r.applied));
                 (void)MsgReply(rcvid, EOK, &r, sizeof r);
             } else {
                 (void)MsgError(rcvid, ENOSYS);
