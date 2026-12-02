@@ -58,57 +58,90 @@ test("a clamp seen only in telemetry (another client) is logged", () => {
   assert.match(m.log.at(-1)!.text, /requested 500000 -> applied 100000/);
 });
 
-test("restart episode: kill, DEGRADED_SAFE, sensor back, RUNNING", () => {
+// Latched fault fields. Numbers from a live SYN-A kill on the VM (2026-12-02): kill at K,
+// new sensor_mgr at K + 4.24 ms, DEGRADED_SAFE at K + 4.75 ms, RUNNING at K + 34.90 ms.
+const K = 2190611638233;
+const F0 = { degraded_count: 1, degraded_t_ns: 2172866150229, running_t_ns: 2172896131594, sensor_fail_count: 1, sensor_fail_t_ns: 2172866150229, sensor_errno: 9 };
+const killReply = (t = K, back = K + 4240650) =>
+  parseLine(`{"t":"chaos_result","id":"k","action":"kill_sensor","ok":true,"errno":0,"t_ns":${t},"back_ns":${back},"old_pid":5459970,"new_pid":5464066}`)!;
+
+test("SYN-A: a kill-to-RUNNING episode between two telemetry lines is shown from the latched fields", () => {
   const m = new Model();
-  m.apply(tel(), 0);
-  m.apply(parseLine('{"t":"chaos_result","id":"k","action":"kill_sensor","ok":true,"errno":0,"t_ns":5}')!, 100);
-  m.apply(tel({ state: "DEGRADED_SAFE", sensor_ok: false }), 150);
-  m.apply(tel({ state: "DEGRADED_SAFE", sensor_ok: true }), 200);
-  m.apply(tel({ state: "RUNNING" }), 250);
-  const r = m.lastRestart!;
-  assert.deepEqual([r.killAt, r.degradedAt, r.sensorBackAt, r.runningAt, r.done], [100, 150, 200, 250, true]);
+  m.apply(tel({ fault: F0, t_ns: K - 50e6 }), 0);
+  assert.equal(m.faultSummary().main, "RUNNING again in 30.0 ms"); // an earlier fault, no kill yet
+  m.apply(killReply(), 10);
+  // Every line shows RUNNING: only the counters and times tell that the episode happened.
+  m.apply(tel({ fault: { ...F0, degraded_count: 2, sensor_fail_count: 2, degraded_t_ns: K + 4751352, sensor_fail_t_ns: K + 4751352, running_t_ns: K + 34895426 }, t_ns: K + 48e6 }), 50);
+  const s = m.faultSummary();
+  assert.equal(s.mode, "done");
+  assert.equal(s.main, "RUNNING again in 34.9 ms");
+  assert.equal(s.line, "kill → DEGRADED_SAFE 4.8 ms · → RUNNING 34.9 ms · restart 4.2 ms");
+  const texts = m.log.map((e) => e.text).join("\n");
+  assert.match(texts, /new pid 5464066 serves \/dev\/sensor after 4\.2 ms/);
+  assert.match(texts, /loop entered DEGRADED_SAFE \(sensor EBADF\)/);
+  assert.match(texts, /RUNNING again after 30\.1 ms in DEGRADED_SAFE/);
 });
 
-test("restart episode shorter than a sample: done after 1 s with degradedAt null", () => {
+test("SYN-B: DEGRADED_SAFE is live until RESUME; ALARM when the degraded timeout ends it", () => {
   const m = new Model();
-  m.apply(parseLine('{"t":"chaos_result","id":"k","action":"kill_sensor","ok":true,"errno":0}')!, 0);
-  m.apply(tel(), 50);
-  assert.equal(m.lastRestart, null);
-  m.apply(tel(), 1050);
-  assert.equal(m.lastRestart!.done, true);
-  assert.equal(m.lastRestart!.degradedAt, null);
-  assert.equal(m.lastRestart!.end, "not_seen");
+  const f1 = { ...F0, degraded_count: 2, sensor_fail_count: 2, degraded_t_ns: K + 5e6, sensor_fail_t_ns: K + 5e6 };
+  m.apply(tel({ fault: F0 }), 0);
+  m.apply(killReply(), 10);
+  m.apply(tel({ state: "DEGRADED_SAFE", fault: f1, t_ns: K + 1005e6 }), 1000);
+  let s = m.faultSummary();
+  assert.equal(s.mode, "live");
+  assert.equal(s.main, "DEGRADED_SAFE 1000.0 ms");
+  assert.equal(s.detail, "sensor back · this profile waits for RESUME");
+  m.apply(tel({ state: "ALARM", alarms: 0x8, fault: f1 }), 9000);
+  s = m.faultSummary();
+  assert.deepEqual([s.mode, s.main], ["alarm", "ended in ALARM"]);
+  // RESUME instead: RUNNING returns, the time includes the wait for the operator.
+  m.apply(tel({ fault: { ...f1, running_t_ns: K + 3e9 } }), 9050);
+  assert.equal(m.faultSummary().main, "RUNNING again in 3000.0 ms");
 });
 
-test("restart episode starts at the kill SEND time and ends in ALARM on a degraded timeout", () => {
+test("a kill while IDLE: the sensor fails but the loop never enters DEGRADED_SAFE", () => {
   const m = new Model();
-  m.killSentAt = 90;
-  m.apply(parseLine('{"t":"chaos_result","id":"k","action":"kill_sensor","ok":true,"errno":0}')!, 100);
-  m.apply(tel({ state: "DEGRADED_SAFE" }), 140);
-  m.apply(tel({ state: "ALARM", alarms: 0x9 }), 9000);
-  const r = m.lastRestart!;
-  assert.equal(r.killAt, 90);
-  assert.equal(r.end, "ALARM");
-  assert.equal(r.runningAt, null);
-  assert.equal(m.killSentAt, null);
+  m.apply(tel({ state: "IDLE", fault: F0 }), 0);
+  m.apply(killReply(), 10);
+  m.apply(tel({ state: "IDLE", fault: { ...F0, sensor_fail_count: 2, sensor_fail_t_ns: K + 5e6 } }), 50);
+  const s = m.faultSummary();
+  assert.equal(s.main, "sensor down, no new DEGRADED_SAFE");
+  assert.equal(s.line, "restart 4.2 ms"); // no kill -> DEGRADED_SAFE time is shown
+  assert.match(m.log.at(-1)!.text, /sensor read failed \(EBADF\) while IDLE/);
 });
 
-test("a degraded sample that arrives before the kill reply stays in the episode", () => {
+test("two quick kills: each uses its own QNX kill time; an older DEGRADED_SAFE is not reused", () => {
   const m = new Model();
-  m.killSentAt = 10;
-  m.apply(tel({ state: "DEGRADED_SAFE" }), 40);
-  m.apply(parseLine('{"t":"chaos_result","id":"k","action":"kill_sensor","ok":true,"errno":0}')!, 45);
-  m.apply(tel({ state: "RUNNING" }), 90);
-  assert.deepEqual([m.lastRestart!.killAt, m.lastRestart!.degradedAt, m.lastRestart!.end], [10, 40, "RUNNING"]);
+  m.apply(tel({ fault: F0 }), 0);
+  m.apply(killReply(K, K + 4e6), 10);
+  const f1 = { ...F0, degraded_count: 2, sensor_fail_count: 2, degraded_t_ns: K + 5e6, sensor_fail_t_ns: K + 5e6, running_t_ns: K + 35e6 };
+  m.apply(tel({ fault: f1 }), 50);
+  const K2 = K + 60e6;
+  m.apply(killReply(K2, K2 + 5e6), 70);
+  assert.equal(m.faultSummary().main, "loop saw no sensor failure"); // nothing latched after K2 yet
+  assert.equal(m.faultSummary().line, "restart 5.0 ms");
+  m.apply(tel({ fault: { ...f1, degraded_count: 3, sensor_fail_count: 3, degraded_t_ns: K2 + 6e6, sensor_fail_t_ns: K2 + 6e6, running_t_ns: K2 + 36e6 } }), 100);
+  assert.equal(m.faultSummary().line, "kill → DEGRADED_SAFE 6.0 ms · → RUNNING 36.0 ms · restart 5.0 ms");
 });
 
-test("SYN-B: DEGRADED_SAFE waits for RESUME, the episode stays open", () => {
+test("a sensor_mgr that is not back within 200 ms is said so", () => {
   const m = new Model();
-  m.apply(tel({ state: "DEGRADED_SAFE", sensor_ok: false }), 0);
-  m.apply(tel({ state: "DEGRADED_SAFE", sensor_ok: true }), 50);
-  m.apply(tel({ state: "DEGRADED_SAFE", sensor_ok: true }), 5000);
-  assert.equal(m.restart!.done, false);
-  assert.equal(m.restart!.sensorBackAt, 50);
+  m.apply(tel({ fault: F0 }), 0);
+  m.apply(parseLine(`{"t":"chaos_result","id":"k","action":"kill_sensor","ok":true,"errno":0,"t_ns":${K},"back_ns":0,"old_pid":1,"new_pid":0}`)!, 10);
+  assert.match(m.faultSummary().line, /sensor_mgr not back in 200 ms/);
+  assert.match(m.log.at(-1)!.text, /no new sensor_mgr within 200 ms/);
+});
+
+test("fault fields: a restarted loop (counters back to 0) and stale lines log nothing", () => {
+  const m = new Model();
+  m.apply(tel({ fault: { ...F0, degraded_count: 5, sensor_fail_count: 5 } }), 0);
+  const n = m.log.length;
+  m.apply(tel({ fault: { degraded_count: 0, degraded_t_ns: 0, running_t_ns: 0, sensor_fail_count: 0, sensor_fail_t_ns: 0, sensor_errno: 0 } }), 50);
+  assert.equal(m.log.length, n);
+  m.apply(tel({ stale: true, fault: { ...F0, degraded_count: 9 } }), 100);
+  assert.equal(m.fault!.degraded_count, 0);
+  assert.equal(m.faultSummary().main, "no kill yet");
 });
 
 test("AI pump write: REFUSED/EPERM recorded; unreachable means advisor offline", () => {

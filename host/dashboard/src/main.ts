@@ -1,6 +1,6 @@
 // Wiring: WebSocket to the bridge, DOM updates, button handlers. All decisions about safety are
 // made on QNX; this file only sends what the operator clicked and shows what came back.
-import { Model, HISTORY_MS, mlh, mlFromNl, type RestartEpisode, type Unit } from "./model.ts";
+import { Model, HISTORY_MS, mlh, mlFromNl, type Unit } from "./model.ts";
 import {
   parseLine, cmdRequest, confirmRequest, dismissRequest, chaosRequest, alarmNames, PROFILES,
   type CmdKind, type ChaosAction,
@@ -48,7 +48,6 @@ function cmd(kind: CmdKind, label: string, value?: number) {
 function chaos(action: ChaosAction, label: string, seconds?: number) {
   const id = nextId();
   model.pending.set(id, { label, unit: action === "unsafe_bolus" ? "uL" : "" });
-  if (action === "kill_sensor") model.killSentAt = performance.now();
   if (send(chaosRequest(id, action, seconds))) model.addLog(performance.now(), "chaos", `${label} requested`);
 }
 /** mL or mL/h typed by the operator -> integer uL or uL/h on the wire. No limits here: QNX clamps. */
@@ -95,39 +94,16 @@ $("reject").onclick = () => {
 };
 
 // ---------- rendering ----------
-const fmtMs = (ms: number) => `${Math.round(ms)} ms`;
 const us = (v: number | undefined) => (v === undefined ? "—" : v >= 10_000 ? `${(v / 1000).toFixed(1)} ms` : `${v} µs`);
 const text = (id: string, s: string) => { const e = $(id); if (e.textContent !== s) e.textContent = s; };
 
-function renderRestart(now: number) {
-  const box = $("restart");
-  const ep: RestartEpisode | null = model.restart && !model.restart.done ? model.restart : model.lastRestart;
-  if (!ep) return;
-  // Times run from the click (the kill happens later), so each one is an upper bound ("≤").
-  const start = ep.killAt ?? ep.degradedAt!;
-  const from = ep.killAt !== null ? "kill" : "fault";
-  const back = ep.sensorBackAt !== null ? `sensor_mgr back (QPLMS) ≤ ${fmtMs(ep.sensorBackAt - start)}` : "";
-  const deg = ep.degradedAt !== null ? `${from} → DEGRADED_SAFE ≤ ${fmtMs(ep.degradedAt - start)}` : "";
-  if (!ep.done) {
-    box.dataset.mode = "live";
-    text("restartmain", ep.degradedAt === null ? "kill sent…" : `DEGRADED_SAFE ${fmtMs(now - ep.degradedAt)}`);
-    text("restartdetail", [deg, back, ep.sensorBackAt !== null && model.last?.state === "DEGRADED_SAFE" ? "this profile waits for RESUME" : ""].filter(Boolean).join(" · "));
-    return;
-  }
-  box.dataset.mode = ep.end === "ALARM" ? "alarm" : "done";
-  const note = "host clock, 50 ms samples";
-  if (ep.end === "not_seen") {
-    text("restartmain", "RUNNING in every sample");
-    text("restartdetail", "sensor_mgr restarted between two 50 ms telemetry samples (QPLMS restart 4–10 ms, measured in this VM)");
-  } else if (ep.end === "RUNNING") {
-    text("restartmain", `RUNNING again ≤ ${fmtMs(ep.runningAt! - start)}`);
-    // A gap between "sensor back" and RUNNING is the operator's RESUME (stop-on-fault profiles).
-    const waited = ep.sensorBackAt !== null && ep.runningAt! - ep.sensorBackAt > 500 ? " · includes the wait for RESUME" : "";
-    text("restartdetail", `${deg} · ${back}${waited} (${note})`);
-  } else {
-    text("restartmain", `ended in ${ep.end}`);
-    text("restartdetail", `${deg} · ${back}${ep.end === "ALARM" ? " · no RESUME before the degraded timeout" : ""}`);
-  }
+function renderRestart() {
+  // From the loop's latched fault fields and the chaos reply (QNX clock), not from sampled states.
+  const s = model.faultSummary();
+  $("restart").dataset.mode = s.mode;
+  text("restartmain", s.main);
+  text("faultline", s.line);
+  text("restartdetail", s.detail);
 }
 
 function renderAdvisory(link: boolean) {
@@ -209,7 +185,7 @@ function render() {
     text("permean", us(t.period_us?.mean));
     text("perstats", `min ${us(t.period_us?.min)} · max ${us(t.period_us?.max)} · skipped ${t.skipped ?? 0}`);
   }
-  renderRestart(now);
+  renderRestart();
   renderAdvisory(!link.lost);
   renderAiWrite();
 

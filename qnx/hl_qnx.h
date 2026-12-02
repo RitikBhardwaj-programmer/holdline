@@ -190,7 +190,12 @@ enum { HL_CHAOS_KILL_SENSOR = 1, HL_CHAOS_OCCLUDE = 2, HL_CHAOS_OCCLUDE_OFF = 3 
 typedef struct {
     int32_t op;
     int32_t result;  /* 0 = done, else errno */
-    int64_t t_ns;    /* CLOCK_MONOTONIC when the action was done */
+    int64_t t_ns;    /* CLOCK_MONOTONIC when the action was done (KILL_SENSOR: just before kill()) */
+    /* KILL_SENSOR only: when a NEW sensor_mgr pid first answered an open of /dev/sensor (0 = not
+     * within the 200 ms wait), polled every 1 ms, so it is late by up to about 1 ms. */
+    int64_t back_ns;
+    int32_t old_pid;
+    int32_t new_pid;
 } hl_chaos_io;
 #define HL_DCMD_CHAOS __DIOTF(_DCMD_MISC, 0x60, hl_chaos_io)
 
@@ -223,7 +228,16 @@ typedef struct {
     int32_t clamp_req;      /* last clamp: requested */
     int32_t clamp_applied;  /* last clamp: applied */
     uint32_t clamp_count;
-    uint32_t pad;
+    /* Latched fault events (Stage 5). A SYN-A kill-to-RUNNING episode lasts about 40 ms, so
+     * a 50 ms telemetry poll can miss the state; these fields keep it. The counters only grow
+     * while this control_loop lives (a loop restart starts them at 0 again). Times are
+     * CLOCK_MONOTONIC ns, the same clock as chaos's kill time; 0 = never. */
+    uint32_t degraded_count;    /* entries into DEGRADED_SAFE */
+    uint32_t sensor_fail_count; /* sensor good -> failed transitions (any state, also IDLE) */
+    int32_t last_sensor_errno;  /* errno of the last failed sensor read (0 = none yet) */
+    int64_t degraded_t_ns;      /* last entry into DEGRADED_SAFE */
+    int64_t running_t_ns;       /* last return DEGRADED_SAFE -> RUNNING (tick or RESUME) */
+    int64_t sensor_fail_t_ns;   /* last sensor good -> failed transition */
     hl_stat late;
     hl_stat period;
     uint32_t late_hist[HL_LATE_BINS + 1];

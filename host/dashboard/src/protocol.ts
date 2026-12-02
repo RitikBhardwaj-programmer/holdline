@@ -32,9 +32,23 @@ export interface Telemetry {
   period_us?: Stats;
   last_late_us?: number;
   clamp?: { req: number; applied: number; count: number };
+  /** Latched fault events from control_loop (QNX CLOCK_MONOTONIC ns, 0 = never). */
+  fault?: Fault;
+  /** Gateway's CLOCK_MONOTONIC when it read this snapshot (same clock as the fault times). */
+  t_ns?: number;
   late_hist?: number[];
   period_hist?: number[];
 }
+
+export interface Fault {
+  degraded_count: number;
+  degraded_t_ns: number;
+  running_t_ns: number;
+  sensor_fail_count: number;
+  sensor_fail_t_ns: number;
+  sensor_errno: number;
+}
+const FAULT_KEYS = ["degraded_count", "degraded_t_ns", "running_t_ns", "sensor_fail_count", "sensor_fail_t_ns", "sensor_errno"] as const;
 
 export interface Advisory {
   t: "advisory";
@@ -67,6 +81,10 @@ export interface ChaosResult {
   ok: boolean;
   errno: number;
   t_ns?: number;
+  /** kill_sensor: when a new sensor_mgr pid first served /dev/sensor (0 = not within 200 ms). */
+  back_ns?: number;
+  old_pid?: number;
+  new_pid?: number;
   ai_open?: "REFUSED" | "SUCCEEDED" | "unreachable";
   errname?: string;
 }
@@ -123,6 +141,13 @@ export function parseLine(line: string): Message | null {
         const req = num(v.clamp.req), applied = num(v.clamp.applied), count = num(v.clamp.count);
         if (req !== undefined && applied !== undefined && count !== undefined) out.clamp = { req, applied, count };
       }
+      if (isObj(v.fault)) {
+        const f = v.fault;
+        if (FAULT_KEYS.every((k) => num(f[k]) !== undefined)) {
+          out.fault = Object.fromEntries(FAULT_KEYS.map((k) => [k, f[k] as number])) as unknown as Fault;
+        }
+      }
+      out.t_ns = num(v.t_ns);
       out.late_hist = numArr(v.late_hist);
       out.period_hist = numArr(v.period_hist);
       return out;
@@ -156,6 +181,7 @@ export function parseLine(line: string): Message | null {
       const ai = str(v.ai_open);
       return {
         t: "chaos_result", id: str(v.id) ?? "", action, ok, errno: num(v.errno) ?? 0, t_ns: num(v.t_ns),
+        back_ns: num(v.back_ns), old_pid: num(v.old_pid), new_pid: num(v.new_pid),
         ai_open: ai === "REFUSED" || ai === "SUCCEEDED" || ai === "unreachable" ? ai : undefined,
         errname: str(v.errname),
       };
@@ -210,6 +236,8 @@ export const WHY: Record<number, string> = {
   10: "bolus lockout",
   11: "source not allowed",
 };
+/** errno names the sensor read can give after a kill (vm-notes: ESRCH, then EBADF; ENOENT on open). */
+export const ERRNO: Record<number, string> = { 2: "ENOENT", 3: "ESRCH", 9: "EBADF", 260: "ETIMEDOUT" }; // QNX values
 export const ALARM_BITS: [number, string][] = [
   [0x1, "sensor"], [0x2, "pump"], [0x4, "occlusion"], [0x8, "degraded timeout"], [0x10, "sensor flapping"], [0x20, "clock"],
 ];

@@ -150,11 +150,33 @@ static void *idle_thread(void *arg)
 }
 #define HL_REARM_LATE_NS 4000000LL /* re-arm the timer when a wake is this late */
 
+/* Latched fault events, published in every snapshot (hl_qnx.h). Only this thread writes them;
+ * readers get them through the seqlock in publish(). */
+static struct {
+    uint32_t degraded_count;
+    uint32_t sensor_fail_count;
+    int32_t last_sensor_errno;
+    int64_t degraded_t_ns;
+    int64_t running_t_ns;
+    int64_t sensor_fail_t_ns;
+} g_fault;
+
+static void latch_state(hl_state from, hl_state to, int64_t t_ns)
+{
+    if (to == HL_ST_DEGRADED_SAFE && from != HL_ST_DEGRADED_SAFE) {
+        g_fault.degraded_count++;
+        g_fault.degraded_t_ns = t_ns;
+    } else if (to == HL_ST_RUNNING && from == HL_ST_DEGRADED_SAFE) {
+        g_fault.running_t_ns = t_ns;
+    }
+}
+
 /* Every state change emits HL_TE_STATE and a log line (rt-design.md section 9),
  * also the ones a command makes between ticks. */
 static void note_state_change(hl_state before)
 {
     if (g_sm.state != before) {
+        latch_state(before, g_sm.state, hl_now_ns()); /* RESUME: DEGRADED_SAFE -> RUNNING */
         if (g_trace) {
             hl_trace(HL_TE_STATE, (int)before, (int)g_sm.state);
         }
@@ -195,6 +217,12 @@ static void publish(const hl_tick_out *out, int64_t pump_delivered, int64_t late
     d.clamp_req = clamp[0];
     d.clamp_applied = clamp[1];
     d.clamp_count = clamp_count;
+    d.degraded_count = g_fault.degraded_count;
+    d.sensor_fail_count = g_fault.sensor_fail_count;
+    d.last_sensor_errno = g_fault.last_sensor_errno;
+    d.degraded_t_ns = g_fault.degraded_t_ns;
+    d.running_t_ns = g_fault.running_t_ns;
+    d.sensor_fail_t_ns = g_fault.sensor_fail_t_ns;
     d.late = g_j.late;
     d.period = g_j.period;
     memcpy(d.late_hist, g_j.late_hist, sizeof d.late_hist);
@@ -575,6 +603,13 @@ int main(int argc, char **argv)
         hl_sensor_sample ss;
         int serr = 0;
         bool sensor_ok = sensor_step(wake, &ss, &last_seq, &serr);
+        if (!sensor_ok) {
+            g_fault.last_sensor_errno = serr;
+            if (prev_sensor_ok) {
+                g_fault.sensor_fail_count++;
+                g_fault.sensor_fail_t_ns = wake;
+            }
+        }
         if (!sensor_ok && (prev_sensor_ok || serr != prev_serr)) {
             log_push(LOG_SENSOR_FAIL, serr, 0, 0, 0); /* first failure, and each new errno */
         } else if (sensor_ok && !prev_sensor_ok) {
@@ -593,6 +628,7 @@ int main(int argc, char **argv)
         hl_sm_tick(&g_sm, &in, &o);
         out = o;
         if (o.state_changed) {
+            latch_state(o.from, o.to, wake);
             if (g_trace) {
                 hl_trace(HL_TE_STATE, (int)o.from, (int)o.to);
             }

@@ -245,12 +245,16 @@ static void send_telemetry(void)
         ",\"ticks\":%" PRIu64 ",\"misses\":%" PRIu64 ",\"skipped\":%" PRIu64 ",\"dup\":%" PRIu64
         ",\"late_us\":{\"min\":%" PRId64 ",\"mean\":%" PRId64 ",\"max\":%" PRId64 "},\"period_us\":{\"min\":%" PRId64
         ",\"mean\":%" PRId64 ",\"max\":%" PRId64 "},\"last_late_us\":%" PRId64
-        ",\"clamp\":{\"req\":%d,\"applied\":%d,\"count\":%u}",
+        ",\"clamp\":{\"req\":%d,\"applied\":%d,\"count\":%u}"
+        ",\"fault\":{\"degraded_count\":%u,\"degraded_t_ns\":%" PRId64 ",\"running_t_ns\":%" PRId64
+        ",\"sensor_fail_count\":%u,\"sensor_fail_t_ns\":%" PRId64 ",\"sensor_errno\":%d},\"t_ns\":%" PRId64,
         stale ? "true" : "false", hl_state_name((hl_state)t.state), t.rate_ulh, t.delivered_nl, t.pump_delivered_nl, t.pressure_pa,
         t.profile_id, t.alarms, t.last_sensor_ok, t.last_pump_ok, t.bolus_active, t.bolus_left_nl, t.tick_n,
         t.ticks, t.misses, t.skipped, t.dup_pulses, t.late.min / 1000, hl_stat_mean(&t.late) / 1000,
         t.late.max / 1000, t.period.min / 1000, hl_stat_mean(&t.period) / 1000, t.period.max / 1000,
-        t.last_lateness_ns / 1000, t.clamp_req, t.clamp_applied, t.clamp_count);
+        t.last_lateness_ns / 1000, t.clamp_req, t.clamp_applied, t.clamp_count,
+        t.degraded_count, t.degraded_t_ns, t.running_t_ns, t.sensor_fail_count, t.sensor_fail_t_ns,
+        t.last_sensor_errno, now_ns);
     if (g_tel_n++ % 10 == 0 && n > 0 && (size_t)n < sizeof b - 1200) {
         n += snprintf(b + n, sizeof b - (size_t)n, ",\"late_hist\":[");
         for (int i = 0; i <= HL_LATE_BINS; i++) {
@@ -397,31 +401,39 @@ static int adv_ctl(int op, int arg, int seconds, int *res)
     return e;
 }
 
-static int chaos_ctl(int op, int64_t *t)
+static int chaos_ctl(int op, hl_chaos_io *c)
 {
+    memset(c, 0, sizeof *c);
+    c->op = op;
     int fd = open(HL_DEV_CHAOS, O_RDWR);
     if (fd == -1) {
         return errno;
     }
-    hl_chaos_io c = { op, 0, 0 };
     hl_arm_timeout(hl_now_ns() + CTL_TIMEOUT_NS);
-    int e = devctl(fd, HL_DCMD_CHAOS, &c, sizeof c, NULL);
+    int e = devctl(fd, HL_DCMD_CHAOS, c, sizeof *c, NULL);
     close(fd);
-    *t = c.t_ns;
-    return e != 0 ? e : c.result;
+    return e != 0 ? e : c->result;
 }
 
 static void do_chaos(client *c, const char *reqid, const char *action, int seconds)
 {
     char b[320];
     int e = 0, detail = 0;
-    int64_t t = 0;
+    hl_chaos_io cio;
+    memset(&cio, 0, sizeof cio);
     if (strcmp(action, "kill_sensor") == 0) {
-        e = chaos_ctl(HL_CHAOS_KILL_SENSOR, &t);
+        /* The reply waits until a new sensor_mgr serves /dev/sensor (chaos.c, at most 200 ms). */
+        e = chaos_ctl(HL_CHAOS_KILL_SENSOR, &cio);
+        snprintf(b, sizeof b,
+                 "{\"t\":\"chaos_result\",\"id\":\"%s\",\"action\":\"%s\",\"ok\":%s,\"errno\":%d,\"t_ns\":%" PRId64
+                 ",\"back_ns\":%" PRId64 ",\"old_pid\":%d,\"new_pid\":%d}\n",
+                 reqid, action, e == 0 ? "true" : "false", e, cio.t_ns, cio.back_ns, cio.old_pid, cio.new_pid);
+        send_line(c, b, strlen(b));
+        return;
     } else if (strcmp(action, "occlude") == 0) {
-        e = chaos_ctl(HL_CHAOS_OCCLUDE, &t);
+        e = chaos_ctl(HL_CHAOS_OCCLUDE, &cio);
     } else if (strcmp(action, "occlude_off") == 0) {
-        e = chaos_ctl(HL_CHAOS_OCCLUDE_OFF, &t);
+        e = chaos_ctl(HL_CHAOS_OCCLUDE_OFF, &cio);
     } else if (strcmp(action, "burn_ai") == 0) {
         e = adv_ctl(HL_ADV_OP_BURN_RR, 2, seconds, &detail);
         e = e != 0 ? e : detail; /* detail = errno of the burn request (EBUSY if one runs) */
@@ -451,7 +463,7 @@ static void do_chaos(client *c, const char *reqid, const char *action, int secon
         return;
     }
     snprintf(b, sizeof b, "{\"t\":\"chaos_result\",\"id\":\"%s\",\"action\":\"%s\",\"ok\":%s,\"errno\":%d,\"t_ns\":%" PRId64
-                          "}\n", reqid, action, e == 0 ? "true" : "false", e, t);
+                          "}\n", reqid, action, e == 0 ? "true" : "false", e, cio.t_ns);
     send_line(c, b, strlen(b));
 }
 #endif

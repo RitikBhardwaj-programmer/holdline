@@ -1,11 +1,10 @@
 // Dashboard state, built only from what the gateway and bridge report. Pure code (no DOM),
 // tested with node:test. The dashboard never decides safety: it shows the QNX side's results.
-import type { Advisory, ChaosResult, CmdResult, LoopState, Message, Telemetry } from "./protocol.ts";
-import { WHY } from "./protocol.ts";
+import type { Advisory, ChaosResult, CmdResult, Fault, LoopState, Message, Telemetry } from "./protocol.ts";
+import { ERRNO, WHY } from "./protocol.ts";
 
 export const TELEMETRY_TIMEOUT_MS = 1000; // no telemetry for 1 s = link lost (docs/protocol.md)
 export const HISTORY_MS = 60_000;
-export const NOT_SEEN_AFTER_MS = 1000; // a kill with no degraded sample within 1 s: "not seen in samples"
 
 export interface Sample { at: number; rate: number; delivered: number; state: LoopState }
 export type LogKind = "clamp" | "accepted" | "rejected" | "chaos" | "advisory" | "link" | "error";
@@ -14,17 +13,23 @@ export type WsState = "connecting" | "open" | "closed";
 
 export interface Link { lost: boolean; reason: string }
 
-/** Kill to recovery, from what telemetry shows (host clock, 50 ms telemetry resolution). */
-export interface RestartEpisode {
-  /** Host time the kill request was SENT (the kill happens after it), so the times below are upper bounds. */
-  killAt: number | null;
-  degradedAt: number | null; // first telemetry with state DEGRADED_SAFE or sensor_ok false
-  sensorBackAt: number | null; // first telemetry with sensor_ok true after degradedAt
-  runningAt: number | null; // first RUNNING after degradedAt
-  /** How it ended: RUNNING again, ALARM (e.g. degraded timeout), IDLE (stopped), or not seen in samples. */
-  end: "RUNNING" | "ALARM" | "IDLE" | "not_seen" | null;
-  done: boolean;
+/** The last sensor kill, as chaos reported it (QNX CLOCK_MONOTONIC ns). */
+export interface Kill { t: number; back: number | null; oldPid: number; newPid: number }
+
+/**
+ * What the restart badge shows. Built from the loop's latched fault fields and the chaos reply,
+ * all on the QNX clock, so a 40 ms SYN-A episode between two 50 ms telemetry lines is not lost.
+ */
+export interface FaultSummary {
+  mode: "none" | "live" | "done" | "alarm";
+  main: string;
+  /** The "last fault" line: kill -> DEGRADED_SAFE, -> RUNNING, sensor_mgr restart. */
+  line: string;
+  detail: string;
 }
+
+const msBetween = (a: number, b: number) => `${((b - a) / 1e6).toFixed(1)} ms`;
+const errName = (e: number) => ERRNO[e] ?? `errno ${e}`;
 
 export class Model {
   ws: WsState = "connecting";
@@ -49,8 +54,10 @@ export class Model {
   advisorOffline = false; // only from evidence: a chaos_result whose AI request was unreachable
   aiWrite: ChaosResult | null = null;
   log: LogEntry[] = [];
-  restart: RestartEpisode | null = null;
-  lastRestart: RestartEpisode | null = null;
+  /** Latest latched fault fields and the gateway time of that snapshot (QNX ns). */
+  fault: Fault | null = null;
+  qnxNow: number | null = null;
+  kill: Kill | null = null;
   /** Histogram baselines for the "since reset" window. */
   baseLate: number[] | null = null;
   basePeriod: number[] | null = null;
@@ -64,8 +71,6 @@ export class Model {
   /** request id -> label and value unit, to name results in the log. */
   pending = new Map<string, Pending>();
   private lastClampCount = -1;
-  /** Set by the UI when it sends kill_sensor; used as the start of the restart episode. */
-  killSentAt: number | null = null;
 
   link(now: number): Link {
     if (this.ws !== "open") return { lost: true, reason: "bridge not reachable" };
@@ -220,43 +225,67 @@ export class Model {
       }
       this.lastClampCount = m.clamp.count;
     }
-    this.trackRestart(m, now);
+    if (m.fault && !m.stale) this.onFault(m.fault, m.state, now);
+    if (m.t_ns !== undefined && !m.stale) this.qnxNow = m.t_ns;
+  }
+
+  /** Logs latched events that happened since the previous line (they may lie between two lines). */
+  private onFault(f: Fault, state: LoopState, now: number) {
+    const p = this.fault;
+    this.fault = f;
+    // First line, or a restarted loop (its counters start at 0 again): nothing to compare.
+    if (!p || f.degraded_count < p.degraded_count || f.sensor_fail_count < p.sensor_fail_count) return;
+    if (f.degraded_count > p.degraded_count) {
+      this.addLog(now, "chaos", `loop entered DEGRADED_SAFE (sensor ${errName(f.sensor_errno)}), latched by control_loop`);
+    } else if (f.sensor_fail_count > p.sensor_fail_count) {
+      this.addLog(now, "chaos", `sensor read failed (${errName(f.sensor_errno)}) while ${state}: no DEGRADED_SAFE (entered only from RUNNING)`);
+    }
+    if (f.running_t_ns !== p.running_t_ns && f.running_t_ns >= f.degraded_t_ns && f.degraded_t_ns > 0) {
+      this.addLog(now, "accepted", `loop RUNNING again after ${msBetween(f.degraded_t_ns, f.running_t_ns)} in DEGRADED_SAFE`);
+    }
+  }
+
+  /** The restart badge (see FaultSummary). Pure: reads only this model. */
+  faultSummary(): FaultSummary {
+    const f = this.fault, k = this.kill, state = this.last?.state;
+    const note = "QNX clock, latched by control_loop · measured in this VM";
+    if (!f) return { mode: "none", main: "no kill yet", line: "", detail: "Kill /dev/sensor in the chaos panel" };
+    const after = (t: number, count: number) => count > 0 && t > 0 && (k === null || t >= k.t) ? t : null;
+    const degraded = after(f.degraded_t_ns, f.degraded_count);
+    const running = degraded !== null && f.running_t_ns >= degraded ? f.running_t_ns : null;
+    const failed = after(f.sensor_fail_t_ns, f.sensor_fail_count);
+    if (k === null && degraded === null) return { mode: "none", main: "no kill yet", line: "", detail: "Kill /dev/sensor in the chaos panel" };
+    const start = k?.t ?? degraded!;
+    const from = k ? "kill" : "fault";
+    const parts: string[] = [];
+    if (degraded !== null && k) parts.push(`kill → DEGRADED_SAFE ${msBetween(k.t, degraded)}`);
+    if (running !== null) parts.push(`${k ? "" : "DEGRADED_SAFE "}→ RUNNING ${msBetween(start, running)}`);
+    if (k) parts.push(k.back !== null ? `restart ${msBetween(k.t, k.back)}` : "sensor_mgr not back in 200 ms");
+    const line = parts.join(" · ");
+    if (degraded !== null && running === null) {
+      if (state === "DEGRADED_SAFE") {
+        const live = this.qnxNow !== null ? ` ${msBetween(degraded, this.qnxNow)}` : "";
+        return { mode: "live", main: `DEGRADED_SAFE${live}`, line,
+          detail: this.last?.sensor_ok ? "sensor back · this profile waits for RESUME" : "sensor down" };
+      }
+      if (state === "ALARM") return { mode: "alarm", main: "ended in ALARM", line, detail: "no RESUME before the degraded timeout" };
+      return { mode: "done", main: `ended in ${state ?? "?"}`, line, detail: "stopped while DEGRADED_SAFE" };
+    }
+    if (running !== null) {
+      return { mode: "done", main: `RUNNING again in ${msBetween(start, running)}`, line,
+        detail: `${from} to RUNNING · ${note}` };
+    }
+    // A kill with no DEGRADED_SAFE: the loop was not RUNNING, or did not see the failure.
+    if (failed !== null) {
+      return { mode: "done", main: "sensor down, no new DEGRADED_SAFE", line,
+        detail: `loop saw ${errName(f.sensor_errno)} while ${state ?? "?"}; DEGRADED_SAFE is entered only from RUNNING` };
+    }
+    return { mode: "done", main: "loop saw no sensor failure", line, detail: note };
   }
 
   private recentClampLogged(now: number) {
     const e = this.log[this.log.length - 1];
     return e !== undefined && e.kind === "clamp" && now - e.at < 500;
-  }
-
-  private trackRestart(m: Telemetry, now: number) {
-    const degraded = m.state === "DEGRADED_SAFE" || m.sensor_ok === false;
-    let ep = this.restart;
-    if (degraded && (!ep || ep.done)) {
-      ep = { killAt: null, degradedAt: now, sensorBackAt: null, runningAt: null, end: null, done: false };
-      this.restart = ep;
-    } else if (degraded && ep && ep.degradedAt === null) {
-      ep.degradedAt = now;
-    }
-    if (!ep || ep.done) return;
-    const finish = (end: RestartEpisode["end"]) => {
-      ep.end = end;
-      ep.done = true;
-      this.lastRestart = ep;
-    };
-    if (ep.killAt !== null && ep.degradedAt === null) {
-      // Every sample since the kill showed RUNNING and a good sensor: the episode fell between two samples.
-      if (now - ep.killAt > NOT_SEEN_AFTER_MS) finish("not_seen");
-      return;
-    }
-    if (ep.degradedAt === null) return;
-    if (ep.sensorBackAt === null && m.sensor_ok === true) ep.sensorBackAt = now;
-    if (m.state === "RUNNING") {
-      ep.runningAt = now;
-      if (ep.sensorBackAt === null) ep.sensorBackAt = now;
-      finish("RUNNING");
-    } else if (m.state === "ALARM" || m.state === "IDLE") {
-      finish(m.state);
-    }
   }
 
   private onResult(m: CmdResult, now: number) {
@@ -292,13 +321,14 @@ export class Model {
       this.addLog(now, "chaos", txt);
       return;
     }
-    if (m.action === "kill_sensor" && m.ok) {
-      const sent = this.killSentAt !== null && this.killSentAt <= now ? this.killSentAt : now;
-      this.killSentAt = null;
-      // A degraded sample may already have arrived before this reply: keep it.
-      const seen = this.restart && !this.restart.done && this.restart.degradedAt !== null ? this.restart : null;
-      this.restart = seen ? { ...seen, killAt: sent }
-        : { killAt: sent, degradedAt: null, sensorBackAt: null, runningAt: null, end: null, done: false };
+    if (m.action === "kill_sensor" && m.ok && m.t_ns) {
+      // Times come from this reply (QNX clock), never from the click: each kill is its own episode.
+      const back = m.back_ns ? m.back_ns : null;
+      this.kill = { t: m.t_ns, back, oldPid: m.old_pid ?? 0, newPid: m.new_pid ?? 0 };
+      this.addLog(now, "chaos", `SIGKILL sensor_mgr pid ${m.old_pid ?? "?"}: ` + (back !== null
+        ? `new pid ${m.new_pid} serves /dev/sensor after ${msBetween(m.t_ns, back)} (QPLMS)`
+        : "no new sensor_mgr within 200 ms"));
+      return;
     }
     this.addLog(now, m.ok ? "chaos" : "error", `chaos ${m.action}: ${m.ok ? "done" : "failed, errno " + m.errno}`);
   }

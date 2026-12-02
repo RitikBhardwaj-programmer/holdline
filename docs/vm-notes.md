@@ -168,7 +168,7 @@ Bridge `node host/bridge/src/server.js --ip 192.168.195.130`, Vite on 5180, dash
 |---|---|
 | Start | Load SYN-A, Start 20 mL/h: both `ACCEPTED`, `RUNNING`, chart and volume live. |
 | AC5 unsafe bolus | "Unsafe bolus 20 mL: requested 20.000 mL -> applied 5.000 mL (CLAMPED, above profile maximum)"; bolus ran at 500 mL/h until 5 mL. |
-| AC2 kill, SYN-A | **The DEGRADED_SAFE episode is not visible in telemetry.** 3 of 3 kills (2 from the dashboard, 1 from a Python client polling 20 Hz): every 50 ms sample stayed `RUNNING`, `sensor_ok` 1 (QPLMS restarts the driver in 4-10 ms and the loop is back about 30 ms later, Stage 4). The badge says "RUNNING in every sample" and quotes the Stage 4 VM restart numbers. Showing the measured kill-to-DEGRADED_SAFE and restart times live needs a QNX-side telemetry field (follow-up). |
+| AC2 kill, SYN-A | **The DEGRADED_SAFE episode is not visible in telemetry.** 3 of 3 kills (2 from the dashboard, 1 from a Python client polling 20 Hz): every 50 ms sample stayed `RUNNING`, `sensor_ok` 1 (QPLMS restarts the driver in 4-10 ms and the loop is back about 30 ms later, Stage 4). Solved by the latched fault fields (next section). |
 | AC2 kill, SYN-B (stop-on-fault) | `DEGRADED_SAFE` shown at the first sample, "kill -> DEGRADED_SAFE <= 94 ms, sensor_mgr back (QPLMS) <= 94 ms" (host clock from the click, 50 ms samples: upper bounds), rate 0; RESUME -> `RUNNING` 10 mL/h. Without RESUME the loop went `ALARM` (degraded timeout) about 9 s later, as designed. |
 | AC6 | "AI write attempt REFUSED · EPERM", `ai_advisor open("/dev/pump", O_WRONLY)` errno 1. |
 | AC7 Confirm | Advisory #4 at 40.9 kPa, 5.0 kPa/s while `RUNNING` (46.5 kPa); Confirm -> `Confirm advisory #4 (STOP): ACCEPTED`, `IDLE`. |
@@ -176,3 +176,18 @@ Bridge `node host/bridge/src/server.js --ip 192.168.195.130`, Vite on 5180, dash
 | AC8 | Bridge process stopped: dashboard "LINK LOST · bridge not reachable", values greyed. A separate TCP client then saw `RUNNING`, 20000 uL/h, delivered 6 593 734 -> 6 615 956 nL in 3.98 s (22 111 nL expected) (`docs/traces/stage5_ac8_bridge_stopped.txt`). Bridge restarted: the page reconnected by itself. |
 | RR AI burn | `burn_ai` (SCHED_RR 10, 30 s) from the chaos panel: 0 misses in 1000 ticks in the window. A smoke check only; AC3 is Stage 6 on a quiet host. |
 | Layout | One screen, no scrolling, at 1920x1080 and 1440x810 (no element overflows). |
+
+### Latched fault events (Stage 5, 2026-12-02)
+`control_loop` now latches fault events in the telemetry snapshot (seqlock as before): `degraded_count`, `degraded_t_ns` (last entry into DEGRADED_SAFE), `running_t_ns` (last return DEGRADED_SAFE -> RUNNING, by tick or RESUME), `sensor_fail_count`, `sensor_fail_t_ns`, `last_sensor_errno`. `chaos` records the kill time and polls `/dev/sensor` every 1 ms until a new pid serves it (`back_ns`, at most 200 ms, because the single-threaded gateway waits for this reply). All times are the VM's CLOCK_MONOTONIC, so no host clock is involved. Built with `qcc -Werror` for CHAOS=1 and CHAOS=0; host tests 9180924 checks, 0 failed; deployed with `scripts/vm-deploy.sh` and restarted under QPLMS with the secure policy (`POLICY=1 vm-proof-stage4.sh up`).
+
+| Kill (measured in this VM) | kill -> DEGRADED_SAFE | kill -> RUNNING | sensor_mgr restart (new pid serves) | telemetry samples |
+|---|---|---|---|---|
+| SYN-A, Python client | 3.4 ms | 33.3 ms | 3.9 ms | every sample `RUNNING` |
+| SYN-A, Python client | 4.8 ms | 34.9 ms | 4.2 ms | every sample `RUNNING`, `degraded_count` 1 -> 2 |
+| SYN-A, dashboard (pane) | 6.4 ms | 36.5 ms | 4.6 ms | every sample `RUNNING` |
+| SYN-A, dashboard (headless Edge, screenshot `stage5_syna_kill_latched.jpg`) | 3.6 ms | 33.9 ms | 4.4 ms | every sample `RUNNING` |
+| SYN-B, Python client | 4.2 ms | 2.50 s (RESUME sent by the client) | 4.9 ms | `DEGRADED_SAFE` seen, then `RUNNING` after RESUME |
+
+The loop sees the kill as `EBADF` (9). The DEGRADED_SAFE-to-RUNNING time for SYN-A is about 30 ms, as in Stage 4. Screenshot method: the browser pane's capture tool showed only the top-left 800x450 CSS px of a 1920x1080 viewport at DPR 1.5, so this one came from headless Edge driven over the DevTools protocol (Node built-ins only), clicking the same Kill button.
+
+**Image note:** the VM image was NOT rebuilt. The running VM's `/data/holdline/bin` has the new `control_loop`, `chaos` and `gateway` (and the other binaries) from `vm-deploy.sh`. The built image (its data partition, filled from `build/qnx/stage3` by `system/mkqnximage/data_files.custom` at the last mkqnximage run) still holds the old binaries until the next image rebuild (Stage 6), which takes the current `build/qnx/stage3`. A VM reset to the old image, without a redeploy, brings back the old telemetry (no `fault` field): the dashboard then shows "no kill yet" instead of times.

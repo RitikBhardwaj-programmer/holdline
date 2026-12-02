@@ -39,27 +39,57 @@ static int open_sensor(void)
     return open(HL_DEV_SENSOR, O_RDONLY);
 }
 
-static int do_kill_sensor(int64_t *t)
+/* pid of the process that serves /dev/sensor now, or -1 */
+static pid_t sensor_pid(void)
 {
     int fd = open_sensor();
     if (fd == -1) {
-        return errno;
+        return -1;
     }
     struct _server_info info;
-    int e = 0;
-    if (ConnectServerInfo(0, fd, &info) == -1) {
-        e = errno;
-    } else {
-        *t = hl_now_ns();
-        if (kill(info.pid, SIGKILL) == -1) {
-            e = errno;
-        } else {
-            printf("chaos: SIGKILL pid %d (sensor_mgr) at t_ns=%lld\n", (int)info.pid, (long long)*t);
-            fflush(stdout);
+    pid_t pid = ConnectServerInfo(0, fd, &info) == -1 ? -1 : info.pid;
+    close(fd);
+    return pid;
+}
+
+/* After the kill, wait for QPLMS to start a new sensor_mgr: poll every 1 ms until an open of
+ * /dev/sensor is served by a different pid (measured restart is 4-10 ms in this VM). The
+ * gateway waits for this reply in its single thread (CTL_TIMEOUT_NS 500 ms), so the wait is
+ * capped at 200 ms: telemetry pauses for the restart time, at worst 200 ms. */
+#define BACK_POLL_NS 1000000L
+#define BACK_WAIT_NS 200000000LL
+
+static int do_kill_sensor(hl_chaos_io *c)
+{
+    pid_t old = sensor_pid();
+    if (old == -1) {
+        return errno;
+    }
+    c->old_pid = (int32_t)old;
+    c->t_ns = hl_now_ns();
+    if (kill(old, SIGKILL) == -1) {
+        return errno;
+    }
+    const int64_t give_up = c->t_ns + BACK_WAIT_NS;
+    for (;;) {
+        const struct timespec ts = { 0, BACK_POLL_NS };
+        (void)nanosleep(&ts, NULL);
+        pid_t p = sensor_pid();
+        const int64_t now = hl_now_ns();
+        if (p != -1 && p != old) {
+            c->back_ns = now;
+            c->new_pid = (int32_t)p;
+            break;
+        }
+        if (now >= give_up) {
+            break; /* back_ns stays 0: not back within the wait */
         }
     }
-    close(fd);
-    return e;
+    printf("chaos: SIGKILL pid %d (sensor_mgr) at t_ns=%lld; new pid %d serves /dev/sensor after %lld us\n",
+           (int)old, (long long)c->t_ns, (int)c->new_pid,
+           c->back_ns != 0 ? (long long)((c->back_ns - c->t_ns) / 1000) : -1LL);
+    fflush(stdout);
+    return 0;
 }
 
 static int do_occlude(int mode)
@@ -98,8 +128,11 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
     memcpy(&c, _DEVCTL_DATA(msg->i), sizeof c);
     c.result = 0;
     c.t_ns = hl_now_ns();
+    c.back_ns = 0;
+    c.old_pid = 0;
+    c.new_pid = 0;
     switch (c.op) {
-    case HL_CHAOS_KILL_SENSOR: c.result = do_kill_sensor(&c.t_ns); break;
+    case HL_CHAOS_KILL_SENSOR: c.result = do_kill_sensor(&c); break;
     case HL_CHAOS_OCCLUDE: c.result = do_occlude(1); break;
     case HL_CHAOS_OCCLUDE_OFF: c.result = do_occlude(0); break;
     default: return EINVAL;

@@ -110,6 +110,8 @@ canvas { display: block; width: 100%; flex: 1; min-height: 0; }
 .state[data-state="ALARM"] .statename { color: var(--alarm); }
 .state[data-state="IDLE"] .statename { color: var(--idle); }
 .restart .value { font-size: var(--t-lg); }
+.restart .faultline { font: 600 var(--t-sm)/1.25 var(--font-mono); font-variant-numeric: tabular-nums; }
+.restart .faultline:empty { display: none; }
 .restart[data-mode="live"] { border-color: var(--warn); }
 .restart[data-mode="done"] { border-color: var(--ok); }
 .restart[data-mode="alarm"] { border-color: var(--alarm); }

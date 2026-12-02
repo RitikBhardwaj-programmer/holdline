@@ -32,6 +32,23 @@ test("bad histogram values are dropped, not passed on", () => {
   const m = parseLine(TEL.replace('"late_hist":[0,2,5]', '"late_hist":[0,"x",5]'));
   assert.ok(m && m.t === "telemetry" && m.late_hist === undefined);
 });
+// Captured from the Stage 5 gateway with latched fault fields (2026-12-02).
+const FAULT = ',"fault":{"degraded_count":2,"degraded_t_ns":2190616389585,"running_t_ns":2190646533659,"sensor_fail_count":2,"sensor_fail_t_ns":2190616389585,"sensor_errno":9},"t_ns":2190660215966';
+test("parses the latched fault fields and the gateway time", () => {
+  const m = parseLine(TEL.replace(',"late_hist"', FAULT + ',"late_hist"'));
+  assert.ok(m && m.t === "telemetry");
+  assert.deepEqual(m.fault, { degraded_count: 2, degraded_t_ns: 2190616389585, running_t_ns: 2190646533659, sensor_fail_count: 2, sensor_fail_t_ns: 2190616389585, sensor_errno: 9 });
+  assert.equal(m.t_ns, 2190660215966);
+});
+test("a fault object with a missing or non-numeric field is dropped whole", () => {
+  const m = parseLine(TEL.replace(',"late_hist"', FAULT.replace('"sensor_errno":9', '"sensor_errno":"x"') + ',"late_hist"'));
+  assert.ok(m && m.t === "telemetry" && m.fault === undefined);
+});
+test("parses the kill_sensor reply with the restart time and pids", () => {
+  const m = parseLine('{"t":"chaos_result","id":"k1","action":"kill_sensor","ok":true,"errno":0,"t_ns":2172862788071,"back_ns":2172866697531,"old_pid":5423136,"new_pid":5459970}');
+  assert.ok(m && m.t === "chaos_result");
+  assert.deepEqual([m.t_ns, m.back_ns, m.old_pid, m.new_pid], [2172862788071, 2172866697531, 5423136, 5459970]);
+});
 test("parses an advisory with active 0/1", () => {
   const m = parseLine(ADV);
   assert.ok(m && m.t === "advisory");
