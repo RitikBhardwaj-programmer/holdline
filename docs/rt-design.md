@@ -181,7 +181,15 @@ Per tick the loop records:
 - `qnx/common/` is pure C17 with no QNX headers: `clamp.c`, `druglib.c`, `state.c` (including the dose accounting), `jitter.c`, `proto.h`. Host gcc builds it and runs the unit tests (AC9). `qcc` builds the same files for the target.
 - QNX-only code (channels, timers, `ThreadCtl`, `TraceEvent`, resource managers) stays in the process folders and calls `qnx/common`.
 
+## 12a. Stage 3 results that change this design (2026-12-02, numbers in `docs/vm-notes.md`)
+- Section 4, step 3: `iofunc_unblock_default` did **not** free a client whose `timer_timeout()` fired, even with a second pool thread. Both drivers use `hl_io_unblock` (`MsgError(rcvid, ETIMEDOUT)`) instead. A timed-out call returned after 3.7–4.3 ms for a 2 ms budget, so the "about 4 ms worst case" estimate is optimistic by about 2 ms per timed-out call.
+- Section 4, step 1: after a VM stall the kernel's periodic timer kept a 5–8 ms phase shift for hundreds of ticks. `control_loop` re-arms the timer on the absolute grid when a wake is 4 ms late or more.
+- Section 4, step 4: the "sequence grew" check is per connection (a restarted driver counts from 1 again).
+- Section 2: `control_loop -i` runs a `SCHED_FIFO` 1 spinner so an idle vCPU does not halt (fewer wake stalls; the AI burn does this in AC3).
+- A hung (not dead) driver process blocks the loop for as long as it hangs; the pump's expiry still stops the pump. Open for Stage 4.
+
 ## 12. Open points to check on the VM (Stage 1 and 3)
+Stage 3 status of each point is in `docs/vm-notes.md` ("rt-design.md section 12 checks"): priority ceiling 63, `timer_timeout` through a pool driver, errno after a kill, pulse queueing and runmask inheritance are measured; priority inheritance at a busy server and the lateness floor stay open.
 Antigravity's review (2026-12-01) cited QNX 8.0 docs for most of these; they are **sourced, not yet run**.
 - Default unprivileged priority ceiling 63 (`procnto -P`).
 - `timer_timeout()` with `TIMER_ABSTIME`, re-armed per call, on `open()`, `read()` and `devctl()` to a resource manager; the unblock path through a thread-pool driver (`iofunc_unblock_default` replying `ETIMEDOUT`).

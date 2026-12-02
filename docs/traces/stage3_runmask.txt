@@ -1,0 +1,9 @@
+thread name                      CPU usage (THRUNNING counts)
+control_loop/idle                pid 11284506 tid 3: CPU01=1162
+control_loop/log                 pid 11284506 tid 2: CPU01=194
+control_loop/tick                pid 11284506 tid 1: CPU01=1596
+pump/pool                        pid 11268120 tid 3: CPU01=400
+sensor/pool                      pid 11264025 tid 1: CPU01=5
+sensor/pool                      pid 11264025 tid 2: CPU01=1
+sensor/pool                      pid 11264025 tid 3: CPU01=204
+user events (code, cpu) -> count: {(1, '01'): 400, (2, '01'): 400, (4, '01'): 1, (5, '01'): 1}
