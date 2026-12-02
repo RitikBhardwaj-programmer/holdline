@@ -75,8 +75,13 @@ static int probe_unblock(resmgr_context_t *ctp, io_pulse_t *msg, void *ocb)
 {
     (void)msg;
     (void)ocb;
-    fprintf(stderr, "probe: unblock handler called, rcvid=%ld\n", (long)ctp->rcvid);
-    if (MsgError(ctp->rcvid, ETIMEDOUT) == -1) {
+    struct _msg_info info;
+    int irc = MsgInfo(ctp->rcvid, &info);
+    fprintf(stderr, "probe: unblock handler called, rcvid=%ld MsgInfo=%d unblock_req=%d\n", (long)ctp->rcvid,
+            irc, irc != -1 && (info.flags & _NTO_MI_UNBLOCK_REQ) != 0);
+    /* PROBE_ERR=m1 tries MsgError(rcvid, -1), which a review claimed delivers the stored unblock errno. */
+    const int uerr = getenv("PROBE_ERR") != NULL ? -1 : ETIMEDOUT;
+    if (MsgError(ctp->rcvid, uerr) == -1) {
         fprintf(stderr, "probe: MsgError failed: %s\n", strerror(errno));
     }
     return _RESMGR_NOREPLY;
@@ -417,8 +422,61 @@ static int mode_clockperiod(long us)
     return 0;
 }
 
+/* lowrate [uLh] [seconds]: F3 check. SET a low rate every 10 ms (as the loop
+ * does), then GET. Per SET the volume is below 1 nl, so a pump that drops the
+ * division remainder at each SET delivers about 0. Needs pump_mgr running. */
+static int mode_lowrate(int rate, int secs)
+{
+    int fd = open(HL_DEV_PUMP, O_RDWR);
+    if (fd == -1) {
+        perror("open " HL_DEV_PUMP);
+        return 1;
+    }
+    hl_pump_io io;
+    int64_t t0 = 0;
+    const int64_t end = hl_now_ns() + (int64_t)secs * 1000000000LL;
+    int64_t next = hl_now_ns();
+    int sets = 0;
+    while (hl_now_ns() < end) {
+        memset(&io, 0, sizeof io);
+        io.rate_ulh = rate;
+        io.expire_ns = hl_now_ns() + 60000000000LL;
+        io.cap_nl = -1;
+        int64_t before = hl_now_ns();
+        int rc = devctl(fd, HL_DCMD_PUMP_SET, &io, sizeof io, NULL);
+        if (rc != EOK) {
+            fprintf(stderr, "SET: %s\n", strerror(rc));
+            return 1;
+        }
+        if (sets == 0) {
+            t0 = before;
+        }
+        sets++;
+        next += 10000000LL;
+        struct timespec ts = { (time_t)(next / 1000000000LL), (long)(next % 1000000000LL) };
+        clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL);
+    }
+    memset(&io, 0, sizeof io);
+    int rc = devctl(fd, HL_DCMD_PUMP_GET, &io, sizeof io, NULL);
+    int64_t t1 = hl_now_ns();
+    if (rc != EOK) {
+        fprintf(stderr, "GET: %s\n", strerror(rc));
+        return 1;
+    }
+    const int64_t expect = (int64_t)((__int128)rate * (t1 - t0) * HL_NL_PER_UL / HL_NS_PER_HOUR);
+    const int64_t diff = io.delivered_nl - expect;
+    printf("lowrate: %d uL/h, %d SETs, %lld ms: delivered=%lld nl, expected=%lld nl, diff=%lld nl -> %s\n",
+           rate, sets, (long long)((t1 - t0) / 1000000), (long long)io.delivered_nl, (long long)expect,
+           (long long)diff, (diff >= -2 && diff <= 2) ? "PASS" : "FAIL");
+    (void)devctl(fd, HL_DCMD_PUMP_SET, &(hl_pump_io){ .rate_ulh = 0, .cap_nl = -1 }, sizeof(hl_pump_io), NULL);
+    return (diff >= -2 && diff <= 2) ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc >= 2 && strcmp(argv[1], "lowrate") == 0) {
+        return mode_lowrate(argc >= 3 ? atoi(argv[2]) : 100, argc >= 4 ? atoi(argv[3]) : 10);
+    }
     if (argc >= 3 && strcmp(argv[1], "clockperiod") == 0) {
         return mode_clockperiod(atol(argv[2]));
     }

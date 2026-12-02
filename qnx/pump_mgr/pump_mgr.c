@@ -38,35 +38,44 @@ static struct {
     uint32_t flags;
 } P;
 
-/* Caller holds P.mu. Integrate flow from last_ns to now, apply expiry/cap. */
+/* Caller holds P.mu. Integrate flow from last_ns to now, apply expiry/cap.
+ * The division remainder P.rem is carried across commands (rt-design.md
+ * section 6) and cleared only when the pump stops (rate 0, cap, expiry),
+ * as state.c does. */
+static void stop_pump(uint32_t flag)
+{
+    P.rate_ulh = 0;
+    P.rem = 0;
+    P.flags |= flag;
+}
+
 static void advance(int64_t now)
 {
     if (P.rate_ulh > 0) {
-        int64_t to = now;
-        bool expired = false;
-        if (to > P.expire_ns) {
-            to = P.expire_ns;
-            expired = true;
-        }
-        if (to > P.last_ns) {
-            __int128 num = (__int128)P.rate_ulh * (to - P.last_ns) * HL_NL_PER_UL + P.rem;
-            int64_t v = (int64_t)(num / NS_PER_HOUR_NL);
-            P.rem = num % NS_PER_HOUR_NL;
-            if (P.cap_left_nl >= 0 && v >= P.cap_left_nl) {
-                v = P.cap_left_nl;
-                P.rate_ulh = 0;
-                P.rem = 0;
-                P.flags |= HL_PUMP_F_CAPPED;
+        if (P.cap_left_nl == 0) {
+            stop_pump(HL_PUMP_F_CAPPED);
+        } else {
+            int64_t to = now;
+            const bool expired = now >= P.expire_ns;
+            if (expired) {
+                to = P.expire_ns;
             }
-            P.delivered_nl += v;
-            if (P.cap_left_nl >= 0) {
-                P.cap_left_nl -= v;
+            if (to > P.last_ns) {
+                __int128 num = (__int128)P.rate_ulh * (to - P.last_ns) * HL_NL_PER_UL + P.rem;
+                int64_t v = (int64_t)(num / NS_PER_HOUR_NL);
+                P.rem = num % NS_PER_HOUR_NL;
+                if (P.cap_left_nl >= 0 && v >= P.cap_left_nl) {
+                    v = P.cap_left_nl;
+                    stop_pump(HL_PUMP_F_CAPPED);
+                }
+                P.delivered_nl += v;
+                if (P.cap_left_nl >= 0) {
+                    P.cap_left_nl -= v;
+                }
             }
-        }
-        if (expired && P.rate_ulh > 0) {
-            P.rate_ulh = 0;
-            P.rem = 0;
-            P.flags |= HL_PUMP_F_EXPIRED;
+            if (expired && P.rate_ulh > 0) {
+                stop_pump(HL_PUMP_F_EXPIRED);
+            }
         }
     }
     if (now > P.last_ns) {
@@ -91,6 +100,15 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
     memset(&io, 0, sizeof io);
     const int dcmd = msg->i.dcmd;
     if (dcmd == HL_DCMD_PUMP_SET) {
+        /* Only a client that opened for writing may command the pump, and the
+         * message must really carry a full hl_pump_io. */
+        if ((((iofunc_ocb_t *)ocb)->ioflag & _IO_FLAG_WR) == 0) {
+            return EBADF;
+        }
+        if (msg->i.nbytes < (int32_t)sizeof io ||
+            ctp->info.srcmsglen < (int)(sizeof msg->i + sizeof io)) {
+            return EMSGSIZE;
+        }
         memcpy(&io, _DEVCTL_DATA(msg->i), sizeof io);
         if (io.rate_ulh < 0 || io.rate_ulh > HL_ABS_MAX_RATE_ULH || io.cap_nl < -1) {
             return EINVAL;
@@ -102,11 +120,16 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
         P.expire_ns = io.expire_ns;
         P.cap_left_nl = io.cap_nl;
         P.flags = 0;
-        P.rem = 0;
-        advance(now); /* an already-expired command drops to 0 at once */
+        if (io.rate_ulh == 0) {
+            P.rem = 0;
+        }
+        advance(now); /* an already-expired or zero-cap command drops to 0 at once */
         fill_status(&io);
         pthread_mutex_unlock(&P.mu);
     } else if (dcmd == HL_DCMD_PUMP_GET) {
+        if (msg->i.nbytes < (int32_t)sizeof io) {
+            return EMSGSIZE; /* the reply would not fit the client's buffer */
+        }
         const int64_t now = hl_now_ns();
         pthread_mutex_lock(&P.mu);
         advance(now);

@@ -10,6 +10,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <time.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/iomsg.h>
 #include <sys/neutrino.h>
 #include <sys/resmgr.h>
@@ -72,11 +76,20 @@ static inline void hl_arm_timeout(int64_t abs_ns)
  * fired stayed REPLY-blocked until the stuck handler returned, even with a
  * second pool thread free to take the unblock pulse. This handler, run by
  * that other thread, fails the client at once. ctp->rcvid is the client. */
+#ifndef HL_UNBLOCK_ERRNO
+#define HL_UNBLOCK_ERRNO (-1) /* kernel-stored unblock errno: measured ETIMEDOUT for a timer_timeout */
+#endif
 static inline int hl_io_unblock(resmgr_context_t *ctp, io_pulse_t *msg, void *ocb)
 {
     (void)msg;
     (void)ocb;
-    (void)MsgError(ctp->rcvid, ETIMEDOUT);
+    /* Only fail the client if the kernel still marks this rcvid as having an
+     * unblock request: otherwise the worker already replied and the rcvid may
+     * belong to a new request. */
+    struct _msg_info info;
+    if (MsgInfo(ctp->rcvid, &info) != -1 && (info.flags & _NTO_MI_UNBLOCK_REQ) != 0) {
+        (void)MsgError(ctp->rcvid, HL_UNBLOCK_ERRNO);
+    }
     return _RESMGR_NOREPLY;
 }
 
@@ -164,9 +177,33 @@ typedef struct {
 
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "seq must be lock-free");
 
+/* Map the telemetry read-only. Checks the object size first: a reader that
+ * maps before the writer's ftruncate would get SIGBUS (rt-design.md section 7).
+ * NULL on any failure. */
+static inline const hl_shm *hl_shm_map_ro(void)
+{
+    int fd = shm_open(HL_SHM_NAME, O_RDONLY, 0);
+    if (fd == -1) {
+        return NULL;
+    }
+    struct stat st;
+    const hl_shm *s = NULL;
+    if (fstat(fd, &st) == 0 && st.st_size >= (off_t)sizeof(hl_shm)) {
+        void *p = mmap(NULL, sizeof(hl_shm), PROT_READ, MAP_SHARED, fd, 0);
+        if (p != MAP_FAILED) {
+            s = p;
+        }
+    }
+    close(fd);
+    return s;
+}
+
 /* Reader side: up to 3 tries; false = busy (rt-design.md section 7). */
 static inline bool hl_telemetry_read(const hl_shm *s, hl_telemetry *out)
 {
+    if (atomic_load_explicit(&((hl_shm *)s)->ready, memory_order_acquire) != 1) {
+        return false; /* not published yet, or being re-initialised */
+    }
     for (int i = 0; i < 3; i++) {
         uint32_t a = atomic_load_explicit(&((hl_shm *)s)->seq, memory_order_acquire);
         if (a & 1u) {

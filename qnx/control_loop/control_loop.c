@@ -149,6 +149,18 @@ static void *idle_thread(void *arg)
 }
 #define HL_REARM_LATE_NS 4000000LL /* re-arm the timer when a wake is this late */
 
+/* Every state change emits HL_TE_STATE and a log line (rt-design.md section 9),
+ * also the ones a command makes between ticks. */
+static void note_state_change(hl_state before)
+{
+    if (g_sm.state != before) {
+        if (g_trace) {
+            hl_trace(HL_TE_STATE, (int)before, (int)g_sm.state);
+        }
+        log_push(LOG_STATE, (int)before, (int)g_sm.state, 0, g_sm.delivered_nl);
+    }
+}
+
 static void on_signal(int sig)
 {
     (void)sig;
@@ -212,15 +224,31 @@ static hl_shm *shm_setup(int chid)
         perror("mmap");
         return NULL;
     }
-    /* A crashed run may have left seq odd: reset to even, zero the payload,
-     * and only then publish (rt-design.md section 7). */
+    /* A crashed run may have left seq odd. Keep it odd (readers retry) while the
+     * payload is zeroed, then make it even, and only then publish
+     * (rt-design.md section 7). */
     atomic_store(&s->ready, 0);
-    atomic_store(&s->seq, 0);
+    atomic_store(&s->seq, 1);
     memset(&s->d, 0, sizeof s->d);
+    atomic_store(&s->seq, 0);
     s->ctl_pid = (int32_t)getpid();
     s->ctl_chid = chid;
     atomic_store_explicit(&s->ready, 1, memory_order_release);
     return s;
+}
+
+/* Close a driver fd after a failed call. A timeout is transient: keep the fd,
+ * or the next tick would need an open() whose second hop has no timeout
+ * (docs/rt-design.md section 12a). Close only when the connection is dead,
+ * and arm the timeout first so close() cannot stall the loop. */
+static void drop_fd(int *fd, int err, int64_t deadline_ns)
+{
+    if (*fd < 0 || err == ETIMEDOUT) {
+        return;
+    }
+    hl_arm_timeout(deadline_ns);
+    (void)close(*fd);
+    *fd = -1;
 }
 
 /* Sensor read under the shared 2 ms budget. Records the errno on failure. */
@@ -251,8 +279,7 @@ static bool sensor_step(int64_t wake, hl_sensor_sample *s, uint64_t *last_seq, i
     ssize_t n = read(g_sfd, s, sizeof *s);
     if (n != (ssize_t)sizeof *s) {
         *err = n < 0 ? errno : EIO;
-        close(g_sfd);
-        g_sfd = -1;
+        drop_fd(&g_sfd, *err, dl);
         return false;
     }
     if (s->seq <= *last_seq) {
@@ -289,18 +316,19 @@ static bool pump_step(int64_t wake, const hl_tick_out *out, hl_pump_io *st, int 
         *err = ETIMEDOUT;
         return false;
     }
-    memset(st, 0, sizeof *st);
-    st->rate_ulh = out->rate_ulh;
-    st->expire_ns = out->expire_ns;
-    st->cap_nl = out->cap_nl;
+    hl_pump_io tmp;
+    memset(&tmp, 0, sizeof tmp);
+    tmp.rate_ulh = out->rate_ulh;
+    tmp.expire_ns = out->expire_ns;
+    tmp.cap_nl = out->cap_nl;
     hl_arm_timeout(dl);
-    int rc = devctl(g_pfd, HL_DCMD_PUMP_SET, st, sizeof *st, NULL);
+    int rc = devctl(g_pfd, HL_DCMD_PUMP_SET, &tmp, sizeof tmp, NULL);
     if (rc != EOK) {
         *err = rc;
-        close(g_pfd);
-        g_pfd = -1;
-        return false;
+        drop_fd(&g_pfd, rc, dl);
+        return false; /* *st keeps the last good reply */
     }
+    *st = tmp;
     return true;
 }
 
@@ -452,7 +480,8 @@ int main(int argc, char **argv)
     uint64_t last_seq = 0;
     bool pump_ok = false;
     bool prev_sensor_ok = true, prev_pump_ok = true;
-    int prev_serr = 0;
+    int prev_serr = 0, prev_perr = 0;
+    int tick_epoch = 0; /* pulse value of the current tick timer */
     int32_t clamp[2] = { 0, 0 };
     uint32_t clamp_count = 0;
     bool running = true;
@@ -470,7 +499,9 @@ int main(int argc, char **argv)
         if (rcvid > 0) {
             /* Command from the gateway (Stage 4) or the test tool. Reply at once. */
             if (minfo.msglen == (int)sizeof(hl_msg_cmd) && buf.cmd.type == HL_MSG_CMD) {
+                const hl_state before = g_sm.state;
                 hl_result r = hl_sm_command(&g_sm, &buf.cmd.cmd);
+                note_state_change(before); /* START, STOP and RESUME change state here */
                 if (r.kind == HL_RES_CLAMPED) {
                     clamp[0] = r.requested;
                     clamp[1] = r.applied;
@@ -494,6 +525,9 @@ int main(int argc, char **argv)
         if (buf.pulse.code != HL_PULSE_TICK) {
             continue;
         }
+        if (buf.pulse.value.sival_int != tick_epoch) {
+            continue; /* queued by a timer that was replaced by a re-arm: stale */
+        }
 
         /* ---- one tick (rt-design.md section 4) ---- */
         const int64_t wake = hl_now_ns();
@@ -513,7 +547,21 @@ int main(int argc, char **argv)
             struct itimerspec ra = its;
             ra.it_value.tv_sec = next / 1000000000LL;
             ra.it_value.tv_nsec = next % 1000000000LL;
-            (void)timer_settime(tid, tflags, &ra, NULL);
+            /* A new timer with a new pulse value (epoch), then delete the old one:
+             * pulses the old timer already queued carry the old epoch and are
+             * dropped above, so a stale pulse cannot run an extra tick
+             * (review finding 5). */
+            timer_t ntid;
+            SIGEV_PULSE_INIT(&ev, g_coid_self, g_prio, HL_PULSE_TICK, tick_epoch + 1);
+            if (timer_create(CLOCK_MONOTONIC, &ev, &ntid) == 0) {
+                if (timer_settime(ntid, tflags, &ra, NULL) == 0) {
+                    (void)timer_delete(tid);
+                    tid = ntid;
+                    tick_epoch++;
+                } else {
+                    (void)timer_delete(ntid);
+                }
+            }
             g_rearms++;
             log_push(LOG_REARM, (int)info.n, (int)(info.lateness_ns / 1000), (int)g, 0);
         }
@@ -547,12 +595,13 @@ int main(int argc, char **argv)
 
         int perr = 0;
         pump_ok = pump_step(wake, &o, &pst, &perr);
-        if (!pump_ok && prev_pump_ok) {
-            log_push(LOG_PUMP_FAIL, perr, 0, 0, 0);
+        if (!pump_ok && (prev_pump_ok || perr != prev_perr)) {
+            log_push(LOG_PUMP_FAIL, perr, 0, 0, 0); /* first failure, and each new errno */
         } else if (pump_ok && !prev_pump_ok) {
             log_push(LOG_PUMP_OK, 0, 0, 0, 0);
         }
         prev_pump_ok = pump_ok;
+        prev_perr = pump_ok ? 0 : perr;
 
         publish(&out, pst.delivered_nl, info.lateness_ns, info.n, clamp, clamp_count);
         if (g_trace) {
@@ -575,7 +624,9 @@ int main(int argc, char **argv)
     /* Clean stop: IDLE and a zero rate to the pump. The pump's expiry covers a crash. */
     {
         hl_cmd stop = { HL_CMD_STOP, HL_SRC_OPERATOR, 0 };
+        const hl_state before = g_sm.state;
         (void)hl_sm_command(&g_sm, &stop);
+        note_state_change(before);
         hl_tick_out z;
         memset(&z, 0, sizeof z);
         z.cap_nl = -1;

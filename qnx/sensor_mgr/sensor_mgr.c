@@ -53,9 +53,9 @@ static int io_read(resmgr_context_t *ctp, io_read_t *msg, RESMGR_OCB_T *ocb)
     s.pressure_pa = pressure_at(s.t_ns);
     s.flow_ulh = 0;
     _IO_SET_READ_NBYTES(ctp, (long)sizeof s);
-    if (MsgReply(ctp->rcvid, (int)sizeof s, &s, sizeof s) == -1) {
-        return ENOTCONN;
-    }
+    /* A failed reply (the client was unblocked first) must not be answered
+     * again by the resmgr library: always NOREPLY. */
+    (void)MsgReply(ctp->rcvid, (int)sizeof s, &s, sizeof s);
     return _RESMGR_NOREPLY;
 }
 

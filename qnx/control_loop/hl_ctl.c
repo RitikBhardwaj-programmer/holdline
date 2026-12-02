@@ -18,13 +18,8 @@
 
 static int cmd_main(hl_cmd_kind kind, int32_t value, hl_source src)
 {
-    int fd = shm_open(HL_SHM_NAME, O_RDONLY, 0);
-    if (fd == -1) {
-        perror("shm_open");
-        return 1;
-    }
-    const hl_shm *s = mmap(NULL, sizeof(hl_shm), PROT_READ, MAP_SHARED, fd, 0);
-    if (s == MAP_FAILED || atomic_load(&((hl_shm *)s)->ready) != 1) {
+    const hl_shm *s = hl_shm_map_ro();
+    if (s == NULL || atomic_load(&((hl_shm *)s)->ready) != 1) {
         fprintf(stderr, "hl_ctl: telemetry not ready\n");
         return 1;
     }
@@ -53,14 +48,9 @@ static int cmd_main(hl_cmd_kind kind, int32_t value, hl_source src)
 
 static int status_main(void)
 {
-    int fd = shm_open(HL_SHM_NAME, O_RDONLY, 0);
-    if (fd == -1) {
-        perror("shm_open");
-        return 1;
-    }
-    const hl_shm *s = mmap(NULL, sizeof(hl_shm), PROT_READ, MAP_SHARED, fd, 0);
+    const hl_shm *s = hl_shm_map_ro();
     hl_telemetry t;
-    if (s == MAP_FAILED || !hl_telemetry_read(s, &t)) {
+    if (s == NULL || !hl_telemetry_read(s, &t)) {
         fprintf(stderr, "hl_ctl: telemetry busy or not mapped\n");
         return 1;
     }
