@@ -186,6 +186,8 @@ Per tick the loop records:
 - Section 4, step 1: after a VM stall the kernel's periodic timer kept a 5–8 ms phase shift for hundreds of ticks. `control_loop` re-arms the timer on the absolute grid when a wake is 4 ms late or more.
 - Section 4, step 4: the "sequence grew" check is per connection (a restarted driver counts from 1 again).
 - Section 2: `control_loop -i` runs a `SCHED_FIFO` 1 spinner so an idle vCPU does not halt (fewer wake stalls; the AI burn does this in AC3).
+- Review round 1: `hl_io_unblock` checks `MsgInfo` for `_NTO_MI_UNBLOCK_REQ` before `MsgError(rcvid, -1)` (measured: the client sees `ETIMEDOUT`); `sensor_mgr` replies by `MsgReply` + `_RESMGR_NOREPLY`. The pump carries its division remainder across SETs (section 6). The re-arm uses a new timer with a new pulse epoch, and the loop drops pulses of an old epoch.
+- **Open risk: `open()` is two hops.** `timer_timeout` covers only the next blocking call, so the second send of `open()` (to the driver) has no timeout. A driver that hangs in its open handler blocks the loop. Accepted for now; options for Stage 4: open in a helper thread and hand the fd over, or keep fds open and only re-open after a failure.
 - A hung (not dead) driver process blocks the loop for as long as it hangs; the pump's expiry still stops the pump. Open for Stage 4.
 
 ## 12. Open points to check on the VM (Stage 1 and 3)
