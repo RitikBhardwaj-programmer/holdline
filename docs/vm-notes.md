@@ -60,7 +60,20 @@ Delivered over 60 s (first build): model 333 391 nL, pump 330 063 nL; expected 2
 Re-run after the review fixes (6199 ticks of that 60 s run): **8 misses**, max lateness 18.9 ms, every miss again a wake stall (`work_us` 31–302 us, lateness 5.6–18.9 ms). Same open decision on D as before; not changed.
 - **Every miss was a late wake, not slow work:** the miss lines show `work_us` 16–93 us and wake lateness 5.1–8.7 ms. The control `g2_tick` (no drivers, no logger) shows the same: 5 misses and a 30.8 ms stall in 66 s, 3 of 5 runs of 30 s with a 15–22 ms stall on CPU 1 and 4 clean runs on CPU 0, then 1469 misses in another CPU 1 run (phase shift). Cause: VM or host scheduling (inference). Host CPU load from another job made it worse (measured: 390 misses while 8 host cores were busy).
 - Two mitigations are in `control_loop`: (1) after a wake later than 4 ms it re-arms the timer on the absolute grid `t0 + g*T` (measured: a stall now costs 1–2 misses instead of hundreds); (2) `-i` adds a `SCHED_FIFO` 1 spinner thread so the vCPU never halts (4 runs, none above 5.9 ms, against 3 of 5 runs with a 15 ms or longer stall without it; small sample, inference that waking a halted vCPU is slow). The AI burn does the same job in the AC3 run.
-- **0 misses in a 60 s run is reached only some of the time on this host.** It needs a decision from the owner: accept isolated host stalls and report the miss count, raise D, or use a quieter host. D = 5 ms was not changed.
+- **0 misses in a 60 s run is reached only some of the time on a busy or battery-powered host.** Owner decision (2026-12-02): use a quieter host. D = 5 ms was not changed.
+
+### Proof 1 on a quiet host (2026-12-02) — MET
+Host changes, all three together: laptop on AC power (it had been on battery, `BatteryStatus` 1), Balanced plan with minimum processor state on AC raised from 5% to 100% (`powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 100`), and Chrome, Docker Desktop and Antigravity closed (host CPU load 7%). Not changed: `vmware-vmx` priority (setting it to High gave "Access is denied" without admin). The High performance plan is not available on this laptop (`powercfg -duplicatescheme` fails).
+
+| Run (`a`, 6601 ticks, CPU 1, `-i`) | Misses | Lateness min / mean / max |
+|---|---|---|
+| 1 | **0** | 291 / 597 / 2393 us |
+| 2 | **0** | 853 / 1147 / 2208 us |
+| 3 | **0** | 257 / 547 / 1355 us |
+| 4 | **0** | 878 / 1173 / 1866 us |
+| 5 | **0** | 202 / 499 / 1494 us |
+
+5 of 5 runs had 0 misses and 0 re-arms; the worst lateness was 2.39 ms against D = 5 ms. Delivered (run 1): model 333 333 nL at the status call, pump 333 367 nL, expected 333 333 nL. Which of the three changes matters most was not isolated (inference: CPU power states on battery slow the wake of a halted vCPU). **Demo and proof runs (AC3, AC4, AC11 video) must use these host conditions.** Undo: `powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 5` then `powercfg /setactive SCHEME_CURRENT`.
 
 ### Proof 2: SIGKILL `sensor_mgr` (AC2) — MET
 - `b10`: 10 kills 4 s apart at different tick phases (3 kills per 10 s stays below the flap limit). Kill-to-DEGRADED_SAFE time (kill time from `s3_probe kill`, state time from the loop log, same `CLOCK_MONOTONIC`): 6.27, 6.97, 6.76, 0.75, 0.92, 3.29, 7.82, 1.27, 7.41, 0.95 ms. **Max 7.82 ms < T.** Each restart (by hand, 1 s after the kill) gave RUNNING again 1.03 s after DEGRADED_SAFE, about 30 ms after the path came back (3 good samples).
