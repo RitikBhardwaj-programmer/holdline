@@ -1,0 +1,80 @@
+### AC1/AC6 after the review fixes (battery host)
+plmsctrl: 	 component             	 status               	 pid 
+plmsctrl: 	 sensor_mgr            	 STARTED              	 4055071 
+plmsctrl: 	 pump_mgr              	 STARTED              	 4055070 
+plmsctrl: 	 control_loop          	 STARTED              	 4055069 
+plmsctrl: 	 ai_advisor            	 STARTED              	 4055068 
+plmsctrl: 	 gateway               	 STARTED              	 4055067 
+plmsctrl: 	 chaos                 	 STARTED              	 4055066 
+ai_advisor: /dev/advisor attached, pid 4055068, cpu 1, SCHED_RR 10
+ai_advisor: AC6 open(/dev/pump, O_WRONLY): REFUSED errno=1 (Operation not permitted)
+ai_advisor: AC6 open(/dev/pump, O_WRONLY): REFUSED errno=1 (Operation not permitted)
+rc=1
+ai_advisor: AC6 open(/dev/pump, O_WRONLY): SUCCEEDED
+rc=0
+### chaos build, caller check (shell is not the chaos process):
+sensor-off: devctl returned 1 (Operation not permitted)
+### AC2 10 kills
+result=ACCEPTED why=0 requested=1 applied=1
+result=ACCEPTED why=0 requested=50000 applied=50000
+g3: old pid 4055071, new pid 4169759, restart 4.748 ms, kill_t_ns=411901376719
+g3: old pid 4169759, new pid 4198431, restart 6.326 ms, kill_t_ns=415926486573
+g3: old pid 4198431, new pid 4227103, restart 9.854 ms, kill_t_ns=419950025975
+g3: old pid 4227103, new pid 4255775, restart 6.790 ms, kill_t_ns=423977017794
+g3: old pid 4255775, new pid 4284447, restart 4.815 ms, kill_t_ns=428001594263
+g3: old pid 4284447, new pid 4313119, restart 6.146 ms, kill_t_ns=432023707805
+g3: old pid 4313119, new pid 4341791, restart 5.248 ms, kill_t_ns=436047382398
+g3: old pid 4341791, new pid 4370463, restart 4.398 ms, kill_t_ns=440068468495
+g3: old pid 4370463, new pid 4399135, restart 4.582 ms, kill_t_ns=444090335558
+g3: old pid 4399135, new pid 4427807, restart 5.505 ms, kill_t_ns=448109950064
+t_ns=407883402621 STATE IDLE->RUNNING delivered_nl=0
+t_ns=411910360735 SENSOR_FAIL errno=9 (Bad file descriptor)
+t_ns=411910361186 STATE RUNNING->DEGRADED_SAFE delivered_nl=55830
+t_ns=411920550537 SENSOR_OK
+t_ns=411940321437 STATE DEGRADED_SAFE->RUNNING delivered_nl=56246
+t_ns=415930785500 SENSOR_FAIL errno=9 (Bad file descriptor)
+t_ns=415930786252 STATE RUNNING->DEGRADED_SAFE delivered_nl=111669
+t_ns=415940307675 SENSOR_OK
+t_ns=415960461307 STATE DEGRADED_SAFE->RUNNING delivered_nl=112081
+t_ns=419950871694 SENSOR_FAIL errno=9 (Bad file descriptor)
+t_ns=419950872275 STATE RUNNING->DEGRADED_SAFE delivered_nl=167504
+t_ns=419960447341 SENSOR_OK
+t_ns=419980814385 STATE DEGRADED_SAFE->RUNNING delivered_nl=167919
+t_ns=423980620220 SENSOR_FAIL errno=9 (Bad file descriptor)
+t_ns=423980620540 STATE RUNNING->DEGRADED_SAFE delivered_nl=223472
+t_ns=423990691385 SENSOR_OK
+t_ns=424010570475 STATE DEGRADED_SAFE->RUNNING delivered_nl=223888
+t_ns=428010381896 SENSOR_FAIL errno=9 (Bad file descriptor)
+t_ns=428010382146 STATE RUNNING->DEGRADED_SAFE delivered_nl=279441
+t_ns=428020667660 SENSOR_OK
+t_ns=428040577628 STATE DEGRADED_SAFE->RUNNING delivered_nl=279861
+t_ns=432030617314 SENSOR_FAIL errno=9 (Bad file descriptor)
+t_ns=432030618056 STATE RUNNING->DEGRADED_SAFE delivered_nl=335278
+t_ns=432040692016 SENSOR_OK
+t_ns=432060443534 STATE DEGRADED_SAFE->RUNNING delivered_nl=335691
+t_ns=436050521963 SENSOR_FAIL errno=9 (Bad file descriptor)
+t_ns=436050522804 STATE RUNNING->DEGRADED_SAFE delivered_nl=391110
+t_ns=436060524548 SENSOR_OK
+t_ns=436080565526 STATE DEGRADED_SAFE->RUNNING delivered_nl=391527
+t_ns=440070522473 SENSOR_FAIL errno=9 (Bad file descriptor)
+t_ns=440070522964 STATE RUNNING->DEGRADED_SAFE delivered_nl=446943
+t_ns=440080567108 SENSOR_OK
+t_ns=440100342121 STATE DEGRADED_SAFE->RUNNING delivered_nl=447357
+t_ns=444100573030 SENSOR_FAIL errno=9 (Bad file descriptor)
+t_ns=444100573210 STATE RUNNING->DEGRADED_SAFE delivered_nl=502845
+t_ns=444110656018 SENSOR_OK
+t_ns=444130635900 STATE DEGRADED_SAFE->RUNNING delivered_nl=503263
+t_ns=448110684181 SENSOR_FAIL errno=9 (Bad file descriptor)
+t_ns=448110684371 STATE RUNNING->DEGRADED_SAFE delivered_nl=558541
+t_ns=448120761007 SENSOR_OK
+t_ns=448140469122 STATE DEGRADED_SAFE->RUNNING delivered_nl=558955
+state=RUNNING rate_ulh=50000 delivered_nl=586737 pump_delivered_nl=586733 pressure_pa=24870 profile=1 alarms=0x0 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+ticks=4925 misses=3 skipped=2 dup=0 lateness_us min/mean/max=982/1345/16473 clamp=0->0 (x0)
+pump delivered_nl=586813 cur_rate_ulh=50000 flags=0x0
+plmsctrl: 	 component             	 status               	 pid 
+plmsctrl: 	 sensor_mgr            	 STARTED              	 4427807 
+plmsctrl: 	 pump_mgr              	 STARTED              	 4055070 
+plmsctrl: 	 control_loop          	 STARTED              	 4055069 
+plmsctrl: 	 ai_advisor            	 STARTED              	 4055068 
+plmsctrl: 	 gateway               	 STARTED              	 4055067 
+plmsctrl: 	 chaos                 	 STARTED              	 4055066 

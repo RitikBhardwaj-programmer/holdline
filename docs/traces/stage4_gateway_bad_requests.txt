@@ -1,0 +1,13 @@
+### items 5/6: malformed requests
+[  0.00s] {"t":"error","id":"x1","msg":"bad command"}
+[  0.00s] {"t":"error","id":"x2","msg":"bad command"}
+[  0.05s] {"t":"error","id":"x3","msg":"bad command"}
+[  0.05s] {"t":"error","id":"x4","msg":"bad command"}
+[  0.05s] {"t":"error","id":"","msg":"bad request id"}
+[  0.05s] {"t":"error","id":"x6","msg":"bad command"}
+[  0.05s] {"t":"result","id":"x7","ok":true,"result":"ACCEPTED","why":0,"requested":0,"applied":0}
+[  0.05s] {"t":"result","id":"x8","ok":true,"result":"REJECTED","why":7,"requested":9,"applied":0}
+[  0.05s] {"t": "telemetry", "busy": false, "stale": false, "state": "IDLE", "rate_ulh": 0, "delivered_nl": 110110, "pump_delivered_nl": 110110, "pressure_pa": 
+[  0.05s] {"t":"advisory","epoch":239772249300,"id":1,"active":0,"kind":"occlusion_trend","pressure_pa":19565,"slope_pa_s":4998,"rec":{"cmd":"stop","value":0},"
+telemetry: 41 lines in 1.96s = 20.4 Hz
+state=IDLE rate_ulh=0 delivered_nl=110110 pump_delivered_nl=110110 pre

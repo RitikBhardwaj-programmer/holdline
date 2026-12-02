@@ -10,12 +10,12 @@ The gateway holds **no infusion state**. A client that disconnects, or never con
 |---|---|---|
 | `hello` | on connect | `proto` (1) |
 | `telemetry` | 20 Hz (every 50 ms) | see below |
-| `advisory` | a new advisory, a change of `active`, a `confirmed` change, and once for each new client | `id`, `active` (0/1), `kind` (`occlusion_trend`), `pressure_pa`, `slope_pa_s`, `rec` = `{cmd, value}` (what a Confirm would send: `stop`), `confirmed` (bool) |
+| `advisory` | a new advisory, a change of `active`, a `confirmed` change, and once for each new client | `epoch` (when that `ai_advisor` started, ns), `id` (restarts at 1 after an `ai_advisor` restart, so an advisory is the pair `epoch` + `id`), `active` (0/1), `kind` (`occlusion_trend`), `pressure_pa`, `slope_pa_s`, `rec` = `{cmd, value}` (what a Confirm would send: `stop`), `confirmed` (bool) |
 | `result` | answer to `cmd` or `confirm` | `id` (your request id), `ok`, then `result` (`ACCEPTED`/`CLAMPED`/`REJECTED`), `why` (`hl_reason`, `proto.h`), `requested`, `applied`; or `ok:false` with `errno`, `errname` when the loop could not be reached |
 | `chaos_result` | answer to `chaos` | `id`, `action`, `ok`, `errno`, `t_ns`; for `ai_pump_write` also `ai_open` (`REFUSED`/`SUCCEEDED`) and `errname` of the AI's `open()` |
 | `error` | bad request | `id`, `msg` |
 
-`telemetry` fields: `busy` (true = the seqlock read failed 3 times or the loop is not up; then no other field), `state` (`IDLE`, `RUNNING`, `DEGRADED_SAFE`, `ALARM`), `rate_ulh`, `delivered_nl` (the model, an upper bound), `pump_delivered_nl` (from the pump's last reply), `pressure_pa`, `profile`, `alarms` (bit mask, `state.h`), `sensor_ok`, `pump_ok`, `bolus_active`, `bolus_left_nl`, `tick`, `ticks`, `misses`, `skipped`, `dup`, `late_us` and `period_us` (`min`, `mean`, `max`), `last_late_us`, `clamp` (`req`, `applied`, `count` of the last clamp). Every 10th telemetry line (2 Hz) also has `late_hist` (41 bins of 25 us, the last is overflow) and `period_hist` (bins of 25 us over T +- 500 us, first = underflow, last = overflow).
+`telemetry` fields: `busy` (true = the seqlock read failed 3 times or the loop is not up or has exited cleanly; then `stale` is true and there is no other field), **`stale`** (true when `tick` has not advanced for 3 telemetry periods = 150 ms, i.e. `control_loop` died, hung or was stopped: the other fields are then the last snapshot and must not be shown as live; a live loop advances `tick` every 10 ms, also while `IDLE`; QPLMS brings the loop back within milliseconds, so a SIGKILL shows `stale` only if nothing restarts it, while a SIGSTOP shows it for as long as the loop is stopped), `state` (`IDLE`, `RUNNING`, `DEGRADED_SAFE`, `ALARM`), `rate_ulh`, `delivered_nl` (the model, an upper bound), `pump_delivered_nl` (from the pump's last reply), `pressure_pa`, `profile`, `alarms` (bit mask, `state.h`), `sensor_ok`, `pump_ok`, `bolus_active`, `bolus_left_nl`, `tick`, `ticks`, `misses`, `skipped`, `dup`, `late_us` and `period_us` (`min`, `mean`, `max`), `last_late_us`, `clamp` (`req`, `applied`, `count` of the last clamp). Every 10th telemetry line (2 Hz) also has `late_hist` (41 bins of 25 us, the last is overflow) and `period_hist` (bins of 25 us over T +- 500 us, first = underflow, last = overflow).
 
 Units: rate in uL/h, volume in nL, time in us unless a field name says `_ns`, pressure in Pa.
 
@@ -25,17 +25,17 @@ Units: rate in uL/h, volume in nL, time in us unless a field name says `_ns`, pr
 {"op":"cmd","id":"c1","kind":"profile","value":1}
 {"op":"cmd","id":"c2","kind":"start","value":20000,"source":"dashboard"}
 {"op":"cmd","id":"c3","kind":"stop"}
-{"op":"confirm","id":"c4","advisory":7}
-{"op":"dismiss","advisory":7}
+{"op":"confirm","id":"c4","advisory":7,"epoch":400861583713}
+{"op":"dismiss","advisory":7,"epoch":400861583713}
 {"op":"chaos","id":"c5","action":"kill_sensor"}
 ```
 
 - `cmd.kind`: `profile` (value = drug library id), `start`, `rate`, `bolus`, `stop`, `resume`. `source`: `operator` (default) or `dashboard`. A client **cannot** send `ai_confirmed`: that source exists only for a `confirm`.
 - The loop applies the clamp to every source (AC5). The `result` line says `CLAMPED` and the applied value when it cut a request.
-- `confirm`: valid only for the newest advisory while `active` is 1, and only once. The gateway then sends the advisory's recommendation (`stop`) to the loop with source `AI_CONFIRMED`; rule C11 allows only `stop` and `rate` from that source. Without a `confirm` the AI's advisory never becomes a command (AC7). `dismiss` marks it as used so a later `confirm` of the same id is refused.
-- `chaos` works only when the gateway was built with `-DHOLDLINE_CHAOS` (the default `make -C qnx`). Actions: `kill_sensor` (SIGKILL `sensor_mgr`, AC2), `occlude` / `occlude_off` (pressure ramp 5 kPa/s, the AI advisory demo), `unsafe_bolus` (a 20 mL bolus from `dashboard`: the clamp cuts it, AC5), `burn_ai` / `burn_ai_fifo` / `burn_ai_off` (AI CPU saturation: `SCHED_RR` 10, or `SCHED_FIFO` 50 for the AC4 contrast), `ai_pump_write` (the AI tries `open("/dev/pump", O_WRONLY)`, AC6).
+- `confirm`: valid only for the newest advisory while `active` is 1, and only once. Send the `epoch` you saw: a Confirm whose `epoch` does not match the current advisor is refused (after an `ai_advisor` restart the ids start at 1 again; without `epoch` only the id is compared). The gateway then sends the advisory's recommendation (`stop`) to the loop with source `AI_CONFIRMED`; rule C11 allows only `stop` and `rate` from that source. Without a `confirm` the AI's advisory never becomes a command (AC7). `dismiss` marks it as used so a later `confirm` of the same id is refused.
+- `chaos` works only when the gateway was built with `-DHOLDLINE_CHAOS` (the default `make -C qnx`). Actions: `kill_sensor` (SIGKILL `sensor_mgr`, AC2), `occlude` / `occlude_off` (pressure ramp 5 kPa/s, the AI advisory demo), `unsafe_bolus` (a 20 mL bolus from `dashboard`: the clamp cuts it, AC5), `burn_ai` / `burn_ai_fifo` / `burn_ai_off` (AI CPU saturation: `SCHED_RR` 10, or `SCHED_FIFO` 50 for the AC4 contrast; optional `"seconds":N`, 1 to 300: the burn stops by itself. `burn_ai_fifo` defaults to 30 s and cannot be stopped from outside, because a FIFO 50 burn starves every lower-priority thread of CPU 1; while it runs the loop misses its deadlines, and the gateway's TCP traffic may stall too (measured: no telemetry and no reply until the burn ended, inference: the network stack's threads on CPU 1 are starved). The answer to `burn_ai_fifo` can therefore reach you late; `ok:false` with `errno` 16 (`EBUSY`) means a burn is already running), `ai_pump_write` (the AI tries `open("/dev/pump", O_WRONLY)`, AC6).
 
-A request line is at most 511 bytes. A client that does not read its socket (send buffer full) is dropped by the gateway, which never waits for a client.
+Bad requests get an `error` line and change nothing: a missing, non-numeric, negative or out-of-range `value` for a command that needs one (`start`, `rate`, `bolus`, `profile`), an unknown `kind`, and a request `id` with characters other than `A-Za-z0-9_-` (answered with `"id":""`). Keys are matched only in key position, so a string value that contains `"value":1` is not a value. A request line is at most 511 bytes. A client that does not read its socket (send buffer full) is dropped by the gateway, which never waits for a client.
 
 ## Quick check from the host
 

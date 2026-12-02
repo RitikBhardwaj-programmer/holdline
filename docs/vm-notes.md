@@ -144,3 +144,19 @@ Build: `make -C qnx` (output `build/qnx/stage3/`, all targets with `qcc -Werror`
 - Implicit destinations in `ifs_files.custom` (`usr/sbin/plms`) land in `/proc/boot` (on the default library path); an explicit `bin/plms=...` lands in `/proc/boot/bin` and `libplms` then fails to load.
 - The DHCP address changed with each rebuild or reset (.128, .129, .130): `scripts/vm-wait.sh` finds it. A `vmrun reset` boot once took 14 min before ssh answered; a rebuilt image booted in 1 to 3 min.
 - The data partition lists `local/snippets/data_files.custom` before the secpol entries, and duplicates are ignored (first wins), so a custom `var/secpol/config` would win.
+
+### Review fixes of the Stage 4 diff (2026-12-02, same VM, battery host)
+Raw outputs: `docs/traces/stage4_after_review_*.txt`, `stage4_stale_telemetry.txt`, `stage4_gateway_bad_requests.txt`, `stage4_nochaos_probe.txt`. Decisions: `rt-design.md` 12b item 12. `BatteryStatus` was 1 (battery), so the miss counts are not quiet-host numbers.
+
+| Check | Result |
+|---|---|
+| Build | `make -C qnx` (chaos) and `make -C qnx CHAOS=0 OUT=../build/qnx/nochaos` both build with `qcc -Wall -Wextra -Werror`; host tests 9 180 924 checks, 0 failed (clean shell). |
+| `burn_ai_fifo` hang (finding 2) | **Confirmed before the fix:** the gateway froze (no reply, no telemetry), 1 FIFO 50 thread instead of 2, `kill -9` of `ai_advisor` had no effect, the loop's ticks stopped, and the VM was reset (`vmrun reset`). After the fix: reply sent, `burn on, 2 of 2 threads, SCHED_FIFO 50, 8 s`, `burn off` by itself, 1601 loop misses in that 8 s (contrast works), and everything served again afterwards. The gateway's telemetry and the reply to the request still arrived only after the burn (inference: starved network threads). |
+| CHAOS=0 (finding 1) | Under QPLMS with the CHAOS=0 `sensor_mgr` and `ai_advisor`: `adv-try` and `sensor-off` return **25 (`ENOTTY`)**, no hook. Chaos build, caller not the gateway/chaos executable: `EPERM` (1). Through the gateway the chaos actions still work (`ai_pump_write` gave `REFUSED`, `EPERM`; `occlude` and the rest). |
+| Stale telemetry (finding 3) | SIGSTOP of `control_loop` at t = 2 s: `stale:true` from 2.30 s (state still `RUNNING`, tick frozen), `false` again at 6.70 s after SIGCONT. SIGKILL with QPLMS stopped: `stale:true` from 3.31 s and it stays. |
+| Advisory epoch (finding 4) | See `rt-design.md` 12b: new epoch and id 1 after an `ai_advisor` restart, shown unconfirmed; a Confirm with the old epoch refused; a Confirm with the new epoch gave `STOP` accepted. |
+| Gateway input (findings 5, 6) | 6 malformed requests answered `error` (missing, string, too large, negative value; key text inside a value; id with a quote), a valid `stop` and a `profile` rejected with why 7 (bad state) as before. |
+| AC1 / AC6 | All six components `STARTED` (QPLMS up with the new binaries). `ai_advisor` log: `REFUSED errno=1 (EPERM)`; `ai_advisor -X` under `ai_t` rc=1 (refused), from the shell rc=0 (succeeded). |
+| AC2 | 10 SIGKILLs, QPLMS restart 4.40–9.85 ms (mean 5.84); kill to `DEGRADED_SAFE` 8.98, 4.30, 0.85, 3.60, 8.79, 6.91, 3.14, 2.05, **10.24**, 0.73 ms (max 10.24 ms, 0.24 ms above T, inside T + wake lateness; the run had 3 misses in 4925 ticks and a 16.5 ms max lateness, wake stalls on battery); all 10 back to `RUNNING`; pump 586 733 nL, model 586 737 nL over about 42 s at 50000 uL/h. |
+| AC7 | Advisory 1 at 40.2 kPa, Confirm with the epoch: `CMD kind=5 (STOP) -> ACCEPTED`, `RUNNING->IDLE` 0.25 s after the advisory. |
+| AC8 | Client closed after `rate 40000`: `RUNNING`, 40000 uL/h, delivered 729 897 then 755 345 nL 2 s later. |

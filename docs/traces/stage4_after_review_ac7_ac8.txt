@@ -1,0 +1,13 @@
+### AC7 after the review fixes: Confirm carries (advisory, epoch)
+[  0.34s] {"t":"chaos_result","id":"o1","action":"occlude","ok":true,"errno":0,"t_ns":458727708729}
+[  4.09s] {"t":"advisory","epoch":400861583713,"id":1,"active":1,"kind":"occlusion_trend","pressure_pa":40185,"slope_pa_s":5003,"rec":{"cmd":"stop","value":0},"confirmed":false}
+[  4.09s] {"t":"result","id":"c-adv","ok":true,"result":"ACCEPTED","why":0,"requested":0,"applied":0}
+[  4.34s] {"t":"advisory","epoch":400861583713,"id":1,"active":1,"kind":"occlusion_trend","pressure_pa":41190,"slope_pa_s":4999,"rec":{"cmd":"stop","value":0},"confirmed":true}
+[  8.34s] {"t":"chaos_result","id":"o2","action":"occlude_off","ok":true,"errno":0,"t_ns":466730477578}
+[  8.54s] {"t":"advisory","epoch":400861583713,"id":1,"active":0,"kind":"occlusion_trend","pressure_pa":21560,"slope_pa_s":-45686,"rec":{"cmd":"stop","value":0},"confirmed":true}
+t_ns=462481509672 STATE RUNNING->IDLE delivered_nl=722290
+t_ns=462481509832 CMD kind=5 -> ACCEPTED why=0 requested=0 applied=0
+### AC8 after the review fixes
+client closed the connection
+state=RUNNING rate_ulh=40000 delivered_nl=729897 pump_delivered_nl=729893 pressure_pa=17830 profile=1 alarms=0
+state=RUNNING rate_ulh=40000 delivered_nl=755345 pump_delivered_nl=755340 pressure_pa=20720 profile=1 alarms=0

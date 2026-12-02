@@ -1,0 +1,7 @@
+sensor-off: devctl returned 25 (Inappropriate I/O control operation)
+adv-try: devctl returned 25 (Inappropriate I/O control operation)
+plmsctrl: 	 component             	 status               	 pid 
+plmsctrl: 	 sensor_mgr            	 STARTED              	 3633181 
+plmsctrl: 	 ai_advisor            	 STARTED              	 3633179 
+plmsctrl: 	 probe_adv             	 IDLE                 	 -1 
+plmsctrl: 	 probe_sensor          	 IDLE                 	 -1 

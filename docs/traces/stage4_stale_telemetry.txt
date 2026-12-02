@@ -1,0 +1,8 @@
+### gateway telemetry while control_loop is SIGSTOPped (t=2 s), SIGCONTed (t=6 s) and SIGKILLed (t=9 s); QPLMS restarts it
+  0.03s busy=false stale=false state=RUNNING tick=1734
+  2.30s busy=false stale=true state=RUNNING tick=1943
+  6.70s busy=false stale=false state=RUNNING tick=2404
+ 10.00s busy=false stale=false state=IDLE tick=1
+### QPLMS stopped first (so nothing restarts it), control_loop SIGKILLed at t=2 s: the last snapshot stays in the shm
+  0.03s busy=false stale=false state=IDLE tick=1706
+  3.31s busy=false stale=true state=IDLE tick=2015
