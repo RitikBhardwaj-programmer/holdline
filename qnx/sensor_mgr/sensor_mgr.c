@@ -25,20 +25,24 @@ static resmgr_io_funcs_t g_io;
 static iofunc_attr_t g_attr;
 static _Atomic uint64_t g_seq;
 static int64_t g_start_ns;
-/* Occlusion ramp (chaos hook): start time and pressure; 0 = off. */
+#ifdef HOLDLINE_CHAOS
+/* Occlusion ramp (chaos hook, only in chaos builds): start time and pressure; 0 = off. */
 static _Atomic int64_t g_ramp_t0;
 static _Atomic int32_t g_ramp_p0;
+#endif
 
 /* Synthetic pressure: 20 kPa base plus a +-5 kPa triangle wave, 4 s period.
  * Always far below the 80 kPa occlusion limit. */
 static int32_t pressure_at(int64_t now)
 {
+#ifdef HOLDLINE_CHAOS
     const int64_t r0 = atomic_load_explicit(&g_ramp_t0, memory_order_relaxed);
     if (r0 != 0) {
         int64_t p = atomic_load_explicit(&g_ramp_p0, memory_order_relaxed) +
                     (now - r0) / 1000000LL * HL_OCCLUSION_RAMP_PA_S / 1000;
         return (int32_t)(p > 200000 ? 200000 : p);
     }
+#endif
     int64_t phase = ((now - g_start_ns) / 1000000LL) % 4000; /* ms in 0..3999 */
     int64_t tri = phase < 2000 ? phase : 4000 - phase;        /* 0..2000..0 */
     return (int32_t)(15000 + tri * 5); /* 15000..25000 Pa */
@@ -68,6 +72,7 @@ static int io_read(resmgr_context_t *ctp, io_read_t *msg, RESMGR_OCB_T *ocb)
     return _RESMGR_NOREPLY;
 }
 
+#ifdef HOLDLINE_CHAOS
 static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
 {
     int status = iofunc_devctl_default(ctp, msg, ocb);
@@ -76,6 +81,10 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
     }
     if (msg->i.dcmd != HL_DCMD_SENSOR_INJECT) {
         return ENOSYS;
+    }
+    static const char *const allowed[] = { "chaos", NULL };
+    if (!hl_caller_is(ctp->info.pid, allowed)) {
+        return EPERM; /* only the chaos process may move the pressure */
     }
     if (msg->i.nbytes < (int32_t)sizeof(int32_t)) {
         return EMSGSIZE;
@@ -92,6 +101,7 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
     memset(&msg->o, 0, sizeof msg->o);
     return _RESMGR_PTR(ctp, &msg->o, sizeof msg->o);
 }
+#endif
 
 /* Name every pool thread once, then block as usual. */
 static dispatch_context_t *block_named(dispatch_context_t *ctp)
@@ -149,7 +159,9 @@ int main(int argc, char **argv)
     }
     iofunc_func_init(_RESMGR_CONNECT_NFUNCS, &g_connect, _RESMGR_IO_NFUNCS, &g_io);
     g_io.read = io_read;
-    g_io.devctl = io_devctl;
+#ifdef HOLDLINE_CHAOS
+    g_io.devctl = io_devctl; /* without the flag the default devctl answers ENOSYS */
+#endif
     g_io.unblock = hl_io_unblock; /* see hl_qnx.h: the default one did not unblock */
     iofunc_attr_init(&g_attr, S_IFNAM | 0444, NULL, NULL);
 

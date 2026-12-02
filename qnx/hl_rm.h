@@ -4,7 +4,10 @@
 #ifndef HOLDLINE_RM_H
 #define HOLDLINE_RM_H
 
+#include <fcntl.h>
 #include <pthread.h>
+#include <stdbool.h>
+#include <unistd.h>
 #include <sched.h>
 #include <stdio.h>
 #include <string.h>
@@ -22,6 +25,35 @@ static inline int hl_attach(dispatch_t *dpp, resmgr_attr_t *ra, const char *path
                             resmgr_connect_funcs_t *c, resmgr_io_funcs_t *io, iofunc_attr_t *a)
 {
     return secpol_resmgr_attach(NULL, dpp, ra, path, _FTYPE_ANY, 0, c, io, a, NULL);
+}
+
+/* Chaos hooks answer only the processes that are meant to call them. The
+ * secpol policy limits who can connect, but not which devctl they send, so
+ * the handler also checks the caller's executable (/proc/<pid>/exefile)
+ * against a NULL-terminated list of base names. Fails closed. */
+static inline bool hl_caller_is(pid_t pid, const char *const *allowed)
+{
+    char path[48];
+    char buf[160];
+    snprintf(path, sizeof path, "/proc/%d/exefile", (int)pid);
+    int fd = open(path, O_RDONLY);
+    if (fd == -1) {
+        return false;
+    }
+    ssize_t n = read(fd, buf, sizeof buf - 1);
+    close(fd);
+    if (n <= 0) {
+        return false;
+    }
+    buf[n] = '\0';
+    const char *base = strrchr(buf, '/');
+    base = base != NULL ? base + 1 : buf;
+    for (; *allowed != NULL; allowed++) {
+        if (strcmp(base, *allowed) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /* QPLMS heartbeat thread (rt-design.md section 2: any thread a driver must

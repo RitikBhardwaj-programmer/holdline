@@ -71,7 +71,7 @@ while time.time() - t0 < a.seconds:
             print(f"[{now:6.2f}s] {txt}")
             if a.confirm_advisory and not confirmed and m.get("t") == "advisory" and m.get("active"):
                 confirmed = True
-                s.sendall((json.dumps({"op": "confirm", "id": "c-adv", "advisory": m["id"]}) + "\n").encode())
+                s.sendall((json.dumps({"op": "confirm", "id": "c-adv", "advisory": m["id"], "epoch": m.get("epoch")}) + "\n").encode())
 if len(tel_times) > 2:
     span = tel_times[-1] - tel_times[0]
     print(f"telemetry: {ntel} lines in {span:.2f}s = {(ntel - 1) / span:.1f} Hz")

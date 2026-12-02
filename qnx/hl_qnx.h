@@ -143,7 +143,7 @@ typedef struct {
 #define HL_DCMD_PUMP_SET __DIOTF(_DCMD_MISC, 0x40, hl_pump_io)
 #define HL_DCMD_PUMP_GET __DIOF(_DCMD_MISC, 0x41, hl_pump_io)
 
-/* ---- /dev/sensor test hook (chaos: occlusion ramp) ---- */
+/* ---- /dev/sensor test hook (chaos: occlusion ramp). Compiled only with -DHOLDLINE_CHAOS ---- */
 /* arg 0 = normal triangle wave, 1 = pressure ramps up 5 kPa/s from the
  * current value (the AI rule fires, then the loop alarms at 80 kPa). */
 #define HL_DCMD_SENSOR_INJECT __DIOT(_DCMD_MISC, 0x42, int32_t)
@@ -169,15 +169,19 @@ typedef struct {
     int32_t rec_value;
     int32_t pressure_pa;
     int32_t slope_pa_s;
+    int64_t epoch_ns;    /* when this ai_advisor started: `id` restarts at 1 after a restart, so
+                          * an advisory is (epoch_ns, id) */
 } hl_advisory;
 
-/* ai_advisor control (devctl on /dev/advisor), used by the gateway chaos hooks */
+/* ai_advisor control (devctl on /dev/advisor), used by the gateway chaos hooks.
+ * Compiled only with -DHOLDLINE_CHAOS; other builds answer ENOSYS. */
 enum { HL_ADV_OP_TRY_PUMP = 1, HL_ADV_OP_BURN_RR = 2, HL_ADV_OP_BURN_FIFO50 = 3, HL_ADV_OP_BURN_OFF = 4 };
 typedef struct {
     int32_t op;
     int32_t arg;     /* burn: number of threads */
-    int32_t result;  /* TRY_PUMP: 0 = open succeeded, else the errno */
-    int32_t pad;
+    int32_t result;  /* TRY_PUMP: 0 = open succeeded, else the errno; BURN_*: 0 or the errno */
+    int32_t seconds; /* BURN_*: stop by itself after this long (0 = until BURN_OFF; a FIFO 50
+                      * burn starves every lower-priority thread of CPU 1, so it needs a limit) */
 } hl_adv_ctl;
 #define HL_DCMD_ADV_CTL __DIOTF(_DCMD_MISC, 0x50, hl_adv_ctl)
 

@@ -640,6 +640,8 @@ int main(int argc, char **argv)
         int e;
         (void)pump_step(hl_now_ns(), &z, &pst, &e);
     }
+    /* The last snapshot stays in the shm: say that the loop is gone (the gateway shows busy/stale). */
+    atomic_store_explicit(&g_shm->ready, 0, memory_order_release);
     atomic_store(&g_log_stop, true);
     pthread_join(lt, NULL);
     printf("control_loop: ticks=%" PRIu64 " misses=%" PRIu64 " skipped=%" PRIu64 " late_done=%" PRIu64

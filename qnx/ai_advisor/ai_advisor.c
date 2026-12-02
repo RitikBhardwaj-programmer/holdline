@@ -4,16 +4,20 @@
  * under the security policy, none to /dev/pump (AC6). SCHED_RR 10 on CPU 1,
  * on purpose the same core as the control loop (FR7, rt-design.md section 2).
  *
- *   ai_advisor [-c cpu] [-p prio] [-W] [-B threads] [-F] [-H]
+ *   ai_advisor [-c cpu] [-p prio] [-W] [-X] [-B threads] [-F] [-H] [-o log]
  *   -W  at start, try open(/dev/pump, O_WRONLY) and log the errno (AC6)
  *   -X  only that one attempt, then exit (run it under `on -T ai_t` and under another
  *       type: same binary, only the policy type differs; exit 0 = open worked)
+ * Chaos builds only (-DHOLDLINE_CHAOS; other builds have no burn code and answer
+ * the devctl with ENOSYS):
  *   -B  start with N burn threads (AC3 saturation; SCHED_RR at -p, default 10)
  *   -F  burn threads are SCHED_FIFO 50 instead (AC4 contrast, rt-design.md 2)
- *   devctl HL_DCMD_ADV_CTL (from the gateway chaos hooks): TRY_PUMP, BURN_*. */
+ *   devctl HL_DCMD_ADV_CTL (from the gateway chaos hooks): TRY_PUMP, BURN_*.
+ *   The devctl is answered only for the gateway and chaos executables. */
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <semaphore.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -30,6 +34,7 @@
 #define ADV_CLEAR_SLOPE_PA_S 1000
 #define ADV_CLEAR_PRESSURE_PA 30000
 #define MAX_BURN 8
+#define BURN_MAX_SECONDS 300
 
 static resmgr_connect_funcs_t g_connect;
 static resmgr_io_funcs_t g_io;
@@ -39,56 +44,119 @@ static pthread_mutex_t g_mu;
 static hl_advisory g_adv;
 
 static int g_prio = 10;
+#ifdef HOLDLINE_CHAOS
+/* A burn start is split in three steps so the handler can always answer
+ * (measured 2026-12-02: starting SCHED_FIFO 50 burners from the handler thread
+ * preempted it after the first one, so the caller never got a reply and the gateway froze):
+ *   1. the handler creates a parked starter thread (errno on failure) and replies,
+ *   2. it then releases the starter,
+ *   3. the starter (priority above the burners) creates every burner, so all start
+ *      together, then joins them and cleans up.
+ * A SCHED_FIFO 50 burn starves every thread of CPU 1 below 50, the pool threads
+ * included, so BURN_OFF cannot reach us then. It therefore stops by itself after
+ * `seconds` (default 30). */
 static _Atomic bool g_burn_stop;
-static pthread_t g_burn[MAX_BURN];
-static int g_nburn;
+static _Atomic bool g_burning;
+static sem_t g_burn_go;
+static pthread_t g_burn_starter;
+static struct { int n, policy, prio, seconds; } g_breq;
 
 static void *burn_thread(void *arg)
 {
     char nm[24];
     snprintf(nm, sizeof nm, "ai/burn-%d", (int)(intptr_t)arg);
     (void)pthread_setname_np(pthread_self(), nm);
+    const int64_t until = g_breq.seconds > 0 ? hl_now_ns() + (int64_t)g_breq.seconds * 1000000000LL : 0;
     volatile uint64_t x = 0;
     while (!atomic_load_explicit(&g_burn_stop, memory_order_relaxed)) {
         x++;
+        if (until != 0 && (x & 0xfffu) == 0 && hl_now_ns() >= until) {
+            break;
+        }
     }
     return NULL;
 }
 
-static void burn_start(int n, int policy, int prio)
+static void *burn_starter(void *arg)
 {
-    if (g_nburn != 0 || n < 1 || n > MAX_BURN) {
-        return;
+    (void)arg;
+    (void)pthread_setname_np(pthread_self(), "ai/burn-start");
+    sem_wait(&g_burn_go);
+    pthread_t th[MAX_BURN];
+    int made = 0;
+    pthread_attr_t a;
+    pthread_attr_init(&a);
+    pthread_attr_setinheritsched(&a, PTHREAD_EXPLICIT_SCHED);
+    pthread_attr_setschedpolicy(&a, g_breq.policy);
+    struct sched_param sp;
+    memset(&sp, 0, sizeof sp);
+    sp.sched_priority = g_breq.prio;
+    pthread_attr_setschedparam(&a, &sp);
+    for (int i = 0; i < g_breq.n; i++) {
+        if (pthread_create(&th[made], &a, burn_thread, (void *)(intptr_t)(i + 1)) == 0) {
+            made++;
+        }
+    }
+    printf("ai_advisor: burn on, %d of %d threads, %s %d, %d s\n", made, g_breq.n,
+           g_breq.policy == SCHED_FIFO ? "SCHED_FIFO" : "SCHED_RR", g_breq.prio, g_breq.seconds);
+    fflush(stdout);
+    for (int i = 0; i < made; i++) {
+        pthread_join(th[i], NULL);
+    }
+    printf("ai_advisor: burn off\n");
+    fflush(stdout);
+    atomic_store(&g_burning, false);
+    return NULL;
+}
+
+/* Step 1: returns 0 or an errno (EINVAL, EBUSY, or why the starter could not be created). */
+static int burn_prepare(int n, int policy, int prio, int seconds)
+{
+    if (n < 1 || n > MAX_BURN || seconds < 0 || seconds > BURN_MAX_SECONDS) {
+        return EINVAL;
+    }
+    bool expected = false;
+    if (!atomic_compare_exchange_strong(&g_burning, &expected, true)) {
+        return EBUSY;
     }
     atomic_store(&g_burn_stop, false);
+    g_breq.n = n;
+    g_breq.policy = policy;
+    g_breq.prio = prio;
+    g_breq.seconds = seconds;
+    sem_init(&g_burn_go, 0, 0);
     pthread_attr_t a;
     pthread_attr_init(&a);
     pthread_attr_setinheritsched(&a, PTHREAD_EXPLICIT_SCHED);
     pthread_attr_setschedpolicy(&a, policy);
     struct sched_param sp;
     memset(&sp, 0, sizeof sp);
-    sp.sched_priority = prio;
+    sp.sched_priority = prio + 5 > 63 ? 63 : prio + 5; /* above the burners it creates */
     pthread_attr_setschedparam(&a, &sp);
-    for (int i = 0; i < n; i++) {
-        if (pthread_create(&g_burn[g_nburn], &a, burn_thread, (void *)(intptr_t)(i + 1)) == 0) {
-            g_nburn++;
-        }
+    int rc = pthread_create(&g_burn_starter, &a, burn_starter, NULL);
+    if (rc != 0) {
+        atomic_store(&g_burning, false);
+        return rc;
     }
-    printf("ai_advisor: burn on, %d threads, %s %d\n", g_nburn, policy == SCHED_FIFO ? "SCHED_FIFO" : "SCHED_RR",
-           prio);
-    fflush(stdout);
+    pthread_detach(g_burn_starter);
+    return 0;
 }
 
-static void burn_stop(void)
+/* Step 2 (after the reply). */
+static void burn_go(void)
 {
-    atomic_store(&g_burn_stop, true);
-    for (int i = 0; i < g_nburn; i++) {
-        pthread_join(g_burn[i], NULL);
-    }
-    g_nburn = 0;
-    printf("ai_advisor: burn off\n");
-    fflush(stdout);
+    sem_post(&g_burn_go);
 }
+
+static int burn_stop(void)
+{
+    if (!atomic_load(&g_burning)) {
+        return ENOENT;
+    }
+    atomic_store(&g_burn_stop, true); /* the starter joins the burners and logs */
+    return 0;
+}
+#endif
 
 /* AC6: open /dev/pump for writing. Never writes to it. Returns 0 or errno. */
 static int try_pump(void)
@@ -140,6 +208,8 @@ static void judge(const int64_t *t, const int32_t *p, int n)
         return;
     }
     const int32_t slope = (int32_t)(((int64_t)(p[n - 1] - p[0]) * 1000000000LL) / dt);
+    uint64_t logged_id = 0;
+    int logkind = 0; /* 1 = new advisory, 2 = cleared; printed after the lock is released */
     pthread_mutex_lock(&g_mu);
     g_adv.pressure_pa = p[n - 1];
     g_adv.slope_pa_s = slope;
@@ -150,15 +220,22 @@ static void judge(const int64_t *t, const int32_t *p, int n)
         g_adv.rec_cmd = HL_CMD_STOP; /* a Confirm sends STOP (rule C11 allows it) */
         g_adv.rec_value = 0;
         g_adv.t_ns = t[n - 1];
-        printf("ai_advisor: ADVISORY id=%" PRIu64 " occlusion trend: %d Pa, %d Pa/s, recommend STOP\n", g_adv.id,
-               p[n - 1], slope);
-        fflush(stdout);
+        logged_id = g_adv.id;
+        logkind = 1;
     } else if (g_adv.active && (slope < ADV_CLEAR_SLOPE_PA_S || p[n - 1] < ADV_CLEAR_PRESSURE_PA)) {
         g_adv.active = 0;
-        printf("ai_advisor: advisory id=%" PRIu64 " cleared\n", g_adv.id);
-        fflush(stdout);
+        logged_id = g_adv.id;
+        logkind = 2;
     }
     pthread_mutex_unlock(&g_mu);
+    if (logkind == 1) {
+        printf("ai_advisor: ADVISORY id=%" PRIu64 " occlusion trend: %d Pa, %d Pa/s, recommend STOP\n", logged_id,
+               p[n - 1], slope);
+        fflush(stdout);
+    } else if (logkind == 2) {
+        printf("ai_advisor: advisory id=%" PRIu64 " cleared\n", logged_id);
+        fflush(stdout);
+    }
 }
 
 static void *sampler_thread(void *arg)
@@ -224,8 +301,15 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
     if (status != _RESMGR_DEFAULT) {
         return status;
     }
+#ifndef HOLDLINE_CHAOS
+    return ENOSYS; /* the chaos hooks are not in this build */
+#else
     if (msg->i.dcmd != HL_DCMD_ADV_CTL) {
         return ENOSYS;
+    }
+    static const char *const allowed[] = { "gateway", "chaos", NULL };
+    if (!hl_caller_is(ctp->info.pid, allowed)) {
+        return EPERM;
     }
     if (msg->i.nbytes < (int32_t)sizeof(hl_adv_ctl) ||
         ctp->info.srcmsglen < (int)(sizeof msg->i + sizeof(hl_adv_ctl))) {
@@ -234,17 +318,31 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
     hl_adv_ctl c;
     memcpy(&c, _DEVCTL_DATA(msg->i), sizeof c);
     c.result = 0;
+    bool go = false;
     switch (c.op) {
     case HL_ADV_OP_TRY_PUMP: c.result = try_pump(); break;
-    case HL_ADV_OP_BURN_RR: burn_start(c.arg, SCHED_RR, g_prio); break;
-    case HL_ADV_OP_BURN_FIFO50: burn_start(c.arg, SCHED_FIFO, HL_LOOP_PRIO); break;
-    case HL_ADV_OP_BURN_OFF: burn_stop(); break;
+    case HL_ADV_OP_BURN_RR:
+        c.result = burn_prepare(c.arg, SCHED_RR, g_prio, c.seconds);
+        go = c.result == 0;
+        break;
+    case HL_ADV_OP_BURN_FIFO50:
+        c.result = burn_prepare(c.arg, SCHED_FIFO, HL_LOOP_PRIO, c.seconds > 0 ? c.seconds : 30);
+        go = c.result == 0;
+        break;
+    case HL_ADV_OP_BURN_OFF: c.result = burn_stop(); break;
     default: return EINVAL;
     }
     memset(&msg->o, 0, sizeof msg->o);
     memcpy(_DEVCTL_DATA(msg->o), &c, sizeof c);
     msg->o.nbytes = (int32_t)sizeof c;
-    return _RESMGR_PTR(ctp, &msg->o, sizeof msg->o + sizeof c);
+    if (!go) {
+        return _RESMGR_PTR(ctp, &msg->o, sizeof msg->o + sizeof c);
+    }
+    /* Reply first, then let the burners start (they may starve this thread). */
+    (void)MsgReply(ctp->rcvid, EOK, &msg->o, sizeof msg->o + sizeof c);
+    burn_go();
+    return _RESMGR_NOREPLY;
+#endif
 }
 
 static dispatch_context_t *block_named(dispatch_context_t *ctp)
@@ -263,14 +361,17 @@ int main(int argc, char **argv)
     bool try_at_start = false, fifo = false, hb = false, once = false;
     int burn = 0;
     int opt;
+    g_adv.epoch_ns = hl_now_ns();
     const char *logfile = NULL;
     while ((opt = getopt(argc, argv, "c:p:WB:FHo:X")) != -1) {
         switch (opt) {
         case 'c': cpu = (unsigned)atoi(optarg); break;
         case 'p': g_prio = atoi(optarg); break;
         case 'W': try_at_start = true; break;
+#ifdef HOLDLINE_CHAOS
         case 'B': burn = atoi(optarg); break;
         case 'F': fifo = true; break;
+#endif
         case 'H': hb = true; break;
         case 'X': once = true; break;
         case 'o': logfile = optarg; break;
@@ -332,9 +433,15 @@ int main(int argc, char **argv)
         pthread_t ct;
         (void)pthread_create(&ct, NULL, acheck_thread, NULL);
     }
+#ifdef HOLDLINE_CHAOS
     if (burn > 0) {
-        burn_start(burn, fifo ? SCHED_FIFO : SCHED_RR, fifo ? HL_LOOP_PRIO : g_prio);
+        if (burn_prepare(burn, fifo ? SCHED_FIFO : SCHED_RR, fifo ? HL_LOOP_PRIO : g_prio, fifo ? 30 : 0) == 0) {
+            burn_go();
+        }
     }
+#else
+    (void)fifo;
+#endif
     if (hb) {
         (void)hl_hb_start("ai");
     }

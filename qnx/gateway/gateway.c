@@ -47,25 +47,84 @@ static int g_coid = -1;
 static int32_t g_coid_pid, g_coid_chid;
 static int g_advfd = -1;
 static uint64_t g_adv_sent_id;   /* last advisory id sent */
+static int64_t g_adv_sent_epoch;
+static int64_t g_adv_confirmed_epoch;
 static int g_adv_sent_active = -1;
 static uint64_t g_adv_confirmed; /* last advisory id a Confirm was used for */
 static hl_advisory g_adv;        /* newest advisory read */
 static unsigned g_tel_n;
+static int64_t g_last_tick = -2;     /* tick_n of the last snapshot */
+static int64_t g_last_tick_ns;     /* when it last changed */
+#define STALE_NS (3 * TEL_PERIOD_NS)
 
-/* ---- tiny JSON helpers: flat objects with string and integer values ---- */
-static bool jstr(const char *line, const char *key, char *out, size_t n)
+/* ---- tiny JSON helpers: one flat object, string and integer values ----
+ * jfind() walks the object pair by pair, so a key is matched only in key
+ * position (a value or another key that merely contains the text is skipped). */
+static const char *jfind(const char *line, const char *key)
 {
-    char pat[48];
-    snprintf(pat, sizeof pat, "\"%s\"", key);
-    const char *p = strstr(line, pat);
-    if (p == NULL) {
-        return false;
-    }
-    p += strlen(pat);
-    while (*p == ' ' || *p == ':') {
+    const char *p = line;
+    while (*p == ' ') {
         p++;
     }
-    if (*p != '"') {
+    if (*p != '{') {
+        return NULL;
+    }
+    p++;
+    for (;;) {
+        while (*p == ' ' || *p == ',') {
+            p++;
+        }
+        if (*p != '"') {
+            return NULL; /* end of object or garbage */
+        }
+        const char *k = ++p;
+        while (*p != '\0' && *p != '"') {
+            if (*p == '\\' && p[1] != '\0') {
+                p++;
+            }
+            p++;
+        }
+        if (*p != '"') {
+            return NULL;
+        }
+        const size_t klen = (size_t)(p - k);
+        p++;
+        while (*p == ' ') {
+            p++;
+        }
+        if (*p != ':') {
+            return NULL;
+        }
+        p++;
+        while (*p == ' ') {
+            p++;
+        }
+        if (klen == strlen(key) && strncmp(k, key, klen) == 0) {
+            return p;
+        }
+        if (*p == '"') { /* skip a string value */
+            p++;
+            while (*p != '\0' && *p != '"') {
+                if (*p == '\\' && p[1] != '\0') {
+                    p++;
+                }
+                p++;
+            }
+            if (*p == '"') {
+                p++;
+            }
+        } else {
+            while (*p != '\0' && *p != ',' && *p != '}') {
+                p++;
+            }
+        }
+    }
+}
+
+static bool jstr(const char *line, const char *key, char *out, size_t n)
+{
+    const char *p = jfind(line, key);
+    if (p == NULL || *p != '"') {
         return false;
     }
     p++;
@@ -77,17 +136,12 @@ static bool jstr(const char *line, const char *key, char *out, size_t n)
     return *p == '"';
 }
 
+/* A whole integer value (nothing but space, ',' or '}' after it). */
 static bool jint(const char *line, const char *key, long *v)
 {
-    char pat[48];
-    snprintf(pat, sizeof pat, "\"%s\"", key);
-    const char *p = strstr(line, pat);
+    const char *p = jfind(line, key);
     if (p == NULL) {
         return false;
-    }
-    p += strlen(pat);
-    while (*p == ' ' || *p == ':') {
-        p++;
     }
     char *end;
     errno = 0;
@@ -95,7 +149,25 @@ static bool jint(const char *line, const char *key, long *v)
     if (end == p || errno != 0) {
         return false;
     }
+    while (*end == ' ') {
+        end++;
+    }
+    if (*end != ',' && *end != '}' && *end != '\0') {
+        return false;
+    }
     *v = x;
+    return true;
+}
+
+/* A request id is echoed in every answer: only plain characters, so it cannot break the JSON. */
+static bool id_ok(const char *id)
+{
+    for (; *id != '\0'; id++) {
+        const char c = *id;
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) {
+            return false;
+        }
+    }
     return true;
 }
 
@@ -153,18 +225,28 @@ static void send_telemetry(void)
     }
     hl_telemetry t;
     if (g_shm == NULL || !hl_telemetry_read(g_shm, &t)) {
-        broadcast("{\"t\":\"telemetry\",\"busy\":true}\n");
+        /* No snapshot at all (loop not up, shm being re-initialised, or 3 torn reads). */
+        broadcast("{\"t\":\"telemetry\",\"busy\":true,\"stale\":true}\n");
         return;
     }
+    /* The shm keeps its last snapshot when control_loop dies or hangs, so a
+     * snapshot whose tick number has not moved for 3 periods is stale (a live
+     * loop advances tick_n every 10 ms, also while IDLE). */
+    const int64_t now_ns = hl_now_ns();
+    if (t.tick_n != g_last_tick) {
+        g_last_tick = t.tick_n;
+        g_last_tick_ns = now_ns;
+    }
+    const bool stale = now_ns - g_last_tick_ns >= STALE_NS;
     int n = snprintf(b, sizeof b,
-        "{\"t\":\"telemetry\",\"busy\":false,\"state\":\"%s\",\"rate_ulh\":%d,\"delivered_nl\":%" PRId64
+        "{\"t\":\"telemetry\",\"busy\":false,\"stale\":%s,\"state\":\"%s\",\"rate_ulh\":%d,\"delivered_nl\":%" PRId64
         ",\"pump_delivered_nl\":%" PRId64 ",\"pressure_pa\":%d,\"profile\":%d,\"alarms\":%u,"
         "\"sensor_ok\":%u,\"pump_ok\":%u,\"bolus_active\":%u,\"bolus_left_nl\":%" PRId64 ",\"tick\":%" PRId64
         ",\"ticks\":%" PRIu64 ",\"misses\":%" PRIu64 ",\"skipped\":%" PRIu64 ",\"dup\":%" PRIu64
         ",\"late_us\":{\"min\":%" PRId64 ",\"mean\":%" PRId64 ",\"max\":%" PRId64 "},\"period_us\":{\"min\":%" PRId64
         ",\"mean\":%" PRId64 ",\"max\":%" PRId64 "},\"last_late_us\":%" PRId64
         ",\"clamp\":{\"req\":%d,\"applied\":%d,\"count\":%u}",
-        hl_state_name((hl_state)t.state), t.rate_ulh, t.delivered_nl, t.pump_delivered_nl, t.pressure_pa,
+        stale ? "true" : "false", hl_state_name((hl_state)t.state), t.rate_ulh, t.delivered_nl, t.pump_delivered_nl, t.pressure_pa,
         t.profile_id, t.alarms, t.last_sensor_ok, t.last_pump_ok, t.bolus_active, t.bolus_left_nl, t.tick_n,
         t.ticks, t.misses, t.skipped, t.dup_pulses, t.late.min / 1000, hl_stat_mean(&t.late) / 1000,
         t.late.max / 1000, t.period.min / 1000, hl_stat_mean(&t.period) / 1000, t.period.max / 1000,
@@ -194,6 +276,12 @@ static void poll_advisor(void)
         if (g_advfd < 0) {
             return; /* ai_advisor not up (yet, or restarting) */
         }
+        /* A (re)started advisor counts its ids from 1 again: forget what we sent
+         * and what was confirmed. The epoch below also keeps old and new apart. */
+        g_adv_sent_id = 0;
+        g_adv_sent_active = -1;
+        g_adv_sent_epoch = 0;
+        memset(&g_adv, 0, sizeof g_adv);
     }
     hl_advisory a;
     hl_arm_timeout(hl_now_ns() + CTL_TIMEOUT_NS);
@@ -204,17 +292,19 @@ static void poll_advisor(void)
         return;
     }
     g_adv = a;
-    if (a.id == 0 || (a.id == g_adv_sent_id && a.active == g_adv_sent_active)) {
+    if (a.id == 0 ||
+        (a.id == g_adv_sent_id && a.epoch_ns == g_adv_sent_epoch && a.active == g_adv_sent_active)) {
         return;
     }
     g_adv_sent_id = a.id;
+    g_adv_sent_epoch = a.epoch_ns;
     g_adv_sent_active = a.active;
-    char b[320];
+    char b[360];
     snprintf(b, sizeof b,
-             "{\"t\":\"advisory\",\"id\":%" PRIu64 ",\"active\":%d,\"kind\":\"occlusion_trend\",\"pressure_pa\":%d,"
+             "{\"t\":\"advisory\",\"epoch\":%" PRId64 ",\"id\":%" PRIu64 ",\"active\":%d,\"kind\":\"occlusion_trend\",\"pressure_pa\":%d,"
              "\"slope_pa_s\":%d,\"rec\":{\"cmd\":\"%s\",\"value\":%d},\"confirmed\":%s}\n",
-             a.id, a.active, a.pressure_pa, a.slope_pa_s, a.rec_cmd == HL_CMD_STOP ? "stop" : "rate", a.rec_value,
-             a.id == g_adv_confirmed ? "true" : "false");
+             a.epoch_ns, a.id, a.active, a.pressure_pa, a.slope_pa_s, a.rec_cmd == HL_CMD_STOP ? "stop" : "rate",
+             a.rec_value, (a.id == g_adv_confirmed && a.epoch_ns == g_adv_confirmed_epoch) ? "true" : "false");
     broadcast(b);
 }
 
@@ -293,13 +383,13 @@ static bool parse_kind(const char *s, hl_cmd_kind *k, bool *need_value)
 
 /* ---- chaos (only with -DHOLDLINE_CHAOS) ---- */
 #ifdef HOLDLINE_CHAOS
-static int adv_ctl(int op, int arg, int *res)
+static int adv_ctl(int op, int arg, int seconds, int *res)
 {
     int fd = open(HL_DEV_ADVISOR, O_RDWR);
     if (fd == -1) {
         return errno;
     }
-    hl_adv_ctl c = { op, arg, 0, 0 };
+    hl_adv_ctl c = { op, arg, 0, seconds };
     hl_arm_timeout(hl_now_ns() + CTL_TIMEOUT_NS);
     int e = devctl(fd, HL_DCMD_ADV_CTL, &c, sizeof c, NULL);
     close(fd);
@@ -321,7 +411,7 @@ static int chaos_ctl(int op, int64_t *t)
     return e != 0 ? e : c.result;
 }
 
-static void do_chaos(client *c, const char *reqid, const char *action)
+static void do_chaos(client *c, const char *reqid, const char *action, int seconds)
 {
     char b[320];
     int e = 0, detail = 0;
@@ -333,13 +423,16 @@ static void do_chaos(client *c, const char *reqid, const char *action)
     } else if (strcmp(action, "occlude_off") == 0) {
         e = chaos_ctl(HL_CHAOS_OCCLUDE_OFF, &t);
     } else if (strcmp(action, "burn_ai") == 0) {
-        e = adv_ctl(HL_ADV_OP_BURN_RR, 2, &detail);
+        e = adv_ctl(HL_ADV_OP_BURN_RR, 2, seconds, &detail);
+        e = e != 0 ? e : detail; /* detail = errno of the burn request (EBUSY if one runs) */
     } else if (strcmp(action, "burn_ai_fifo") == 0) {
-        e = adv_ctl(HL_ADV_OP_BURN_FIFO50, 2, &detail); /* AC4 contrast */
+        e = adv_ctl(HL_ADV_OP_BURN_FIFO50, 2, seconds, &detail); /* AC4 contrast: stops by itself (default 30 s) */
+        e = e != 0 ? e : detail;
     } else if (strcmp(action, "burn_ai_off") == 0) {
-        e = adv_ctl(HL_ADV_OP_BURN_OFF, 0, &detail);
+        e = adv_ctl(HL_ADV_OP_BURN_OFF, 0, 0, &detail);
+        e = e != 0 ? e : detail;
     } else if (strcmp(action, "ai_pump_write") == 0) {
-        e = adv_ctl(HL_ADV_OP_TRY_PUMP, 0, &detail); /* AC6: detail = the AI's open() errno */
+        e = adv_ctl(HL_ADV_OP_TRY_PUMP, 0, 0, &detail); /* AC6: detail = the AI's open() errno */
         snprintf(b, sizeof b,
                  "{\"t\":\"chaos_result\",\"id\":\"%s\",\"action\":\"%s\",\"ok\":%s,\"ai_open\":\"%s\",\"errno\":%d,"
                  "\"errname\":\"%s\"}\n",
@@ -368,6 +461,11 @@ static void handle_line(client *c, const char *line)
 {
     char op[16] = "", reqid[24] = "";
     (void)jstr(line, "id", reqid, sizeof reqid);
+    if (!id_ok(reqid)) {
+        const char *e = "{\"t\":\"error\",\"id\":\"\",\"msg\":\"bad request id\"}\n";
+        send_line(c, e, strlen(e));
+        return;
+    }
     if (!jstr(line, "op", op, sizeof op)) {
         char b[96];
         snprintf(b, sizeof b, "{\"t\":\"error\",\"id\":\"%s\",\"msg\":\"missing op\"}\n", reqid);
@@ -380,10 +478,12 @@ static void handle_line(client *c, const char *line)
         hl_cmd_kind kind;
         bool need;
         (void)jstr(line, "source", ss, sizeof ss);
-        (void)jint(line, "value", &value);
+        const bool have_value = jint(line, "value", &value);
         hl_source src = strcmp(ss, "dashboard") == 0 ? HL_SRC_DASHBOARD : HL_SRC_OPERATOR;
         /* A client cannot claim AI_CONFIRMED: only a Confirm makes that source. */
-        if (!jstr(line, "kind", ks, sizeof ks) || !parse_kind(ks, &kind, &need) || value < 0 || value > INT32_MAX) {
+        if (!jstr(line, "kind", ks, sizeof ks) || !parse_kind(ks, &kind, &need) || (need && !have_value) ||
+            value < 0 || value > INT32_MAX) {
+            /* a missing, non-numeric or out-of-range value is an error, never a 0 */
             char b[96];
             snprintf(b, sizeof b, "{\"t\":\"error\",\"id\":\"%s\",\"msg\":\"bad command\"}\n", reqid);
             send_line(c, b, strlen(b));
@@ -396,28 +496,36 @@ static void handle_line(client *c, const char *line)
         long id = 0;
         hl_result r;
         char b[128];
-        if (!jint(line, "advisory", &id) || (uint64_t)id != g_adv.id || g_adv.id == 0 || !g_adv.active) {
+        long ep = 0;
+        const bool have_ep = jint(line, "epoch", &ep);
+        if (!jint(line, "advisory", &id) || (uint64_t)id != g_adv.id || g_adv.id == 0 || !g_adv.active ||
+            (have_ep && (int64_t)ep != g_adv.epoch_ns)) {
             snprintf(b, sizeof b, "{\"t\":\"error\",\"id\":\"%s\",\"msg\":\"no such active advisory\"}\n", reqid);
             send_line(c, b, strlen(b));
-        } else if (g_adv_confirmed == g_adv.id) {
+        } else if (g_adv_confirmed == g_adv.id && g_adv_confirmed_epoch == g_adv.epoch_ns) {
             snprintf(b, sizeof b, "{\"t\":\"error\",\"id\":\"%s\",\"msg\":\"advisory already confirmed\"}\n", reqid);
             send_line(c, b, strlen(b));
         } else {
             g_adv_confirmed = g_adv.id; /* one Confirm per advisory */
+            g_adv_confirmed_epoch = g_adv.epoch_ns;
             int e = send_to_loop((hl_cmd_kind)g_adv.rec_cmd, HL_SRC_AI_CONFIRMED, g_adv.rec_value, &r);
             reply_cmd(c, reqid, e, &r);
             g_adv_sent_active = -1; /* resend the advisory with confirmed=true */
         }
     } else if (strcmp(op, "dismiss") == 0) {
         long id = 0;
-        if (jint(line, "advisory", &id) && (uint64_t)id == g_adv.id) {
+        long dep = 0;
+        if (jint(line, "advisory", &id) && (uint64_t)id == g_adv.id && (!jint(line, "epoch", &dep) || (int64_t)dep == g_adv.epoch_ns)) {
             g_adv_confirmed = g_adv.id; /* dismissed: no command is ever made from it */
+            g_adv_confirmed_epoch = g_adv.epoch_ns;
         }
     } else if (strcmp(op, "chaos") == 0) {
 #ifdef HOLDLINE_CHAOS
         char act[24] = "";
+        long secs = 0;
         (void)jstr(line, "action", act, sizeof act);
-        do_chaos(c, reqid, act);
+        (void)jint(line, "seconds", &secs);
+        do_chaos(c, reqid, act, secs < 0 || secs > 300 ? 0 : (int)secs);
 #else
         char b[96];
         snprintf(b, sizeof b, "{\"t\":\"error\",\"id\":\"%s\",\"msg\":\"chaos disabled in this build\"}\n", reqid);
@@ -505,6 +613,7 @@ int main(int argc, char **argv)
     }
     int one = 1;
     setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    fcntl(ls, F_SETFL, fcntl(ls, F_GETFL) | O_NONBLOCK); /* accept() must never block the select loop */
     struct sockaddr_in sa;
     memset(&sa, 0, sizeof sa);
     sa.sin_family = AF_INET;
