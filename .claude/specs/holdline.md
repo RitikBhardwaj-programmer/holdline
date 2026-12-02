@@ -66,7 +66,7 @@ FR10. **Codelab.** `docs/codelab.md`, also published as a page (URL for the bonu
 
 ## Acceptance criteria
 - AC1. The system boots in the VM from the repo's build steps, and all processes start under QPLMS.
-- AC2. Killing `sensor_mgr` with SIGKILL during an infusion: the loop enters DEGRADED_SAFE within one period, the driver restarts on its own, and the restart time is shown. The delivered volume stays within the profile's limits (checked from the log).
+- AC2. Killing `sensor_mgr` with SIGKILL during an infusion: the loop enters DEGRADED_SAFE at the next tick (at most one period T plus that tick's wake lateness after the kill; the measured times are shown), the driver restarts on its own, and the restart time is shown. The delivered volume stays within the profile's limits (checked from the log).
 - AC3. During a 30 s run with the AI saturating the same core, there are 0 missed control deadlines. The trace shows thread names, and the jitter numbers are measured, not assumed.
 - AC4. The contrast run (equal priority) shows missed deadlines, and the trace shows why.
 - AC5. An unsafe bolus from the dashboard is clamped to the profile maximum by `control_loop`, and the clamp is logged.

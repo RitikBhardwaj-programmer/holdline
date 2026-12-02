@@ -6,7 +6,7 @@ Spec: `.claude/specs/holdline.md`. This file decides the "how" for FR2, FR4, FR7
 
 ## 1. Goals that can fail silently
 1. The control loop runs every period, even when the AI uses 100% of the same core (AC3).
-2. A lost sensor makes the loop safe within one period (AC2).
+2. A lost sensor makes the loop safe at the next tick: at most T plus that tick's wake lateness (AC2).
 3. No command path reaches the pump without the clamp (AC5).
 4. A low-priority process can never lower the loop's priority by sending it a message.
 
@@ -168,7 +168,7 @@ Rules:
 - A tick time earlier than the last one (should never happen with `CLOCK_MONOTONIC`) is clamped to the last time and sets the `CLOCK` alarm bit, so no volume is counted twice.
 - A QPLMS component in `FAULT` (max tries reached) shows up here as a driver that never returns: DEGRADED_SAFE, then ALARM after 5 s. The gateway adds the QPLMS status to the dashboard if QPLMS exposes it (**verify on VM**, Stage 4).
 
-AC2 check: the sensor is killed at time `k`. The next tick at most `T` later sees a failed read and enters DEGRADED_SAFE in that same tick, so the delay is ≤ one period. A bolus in progress stops at that tick. Over any run, the delivered volume is at most `max_rate × (basal time) + Σ accepted bolus volumes`, even with loop stalls (pump expiry and volume cap). The unit tests check this bound on every tick of 200 random runs with faults and stalls.
+AC2 check: the sensor is killed at time `k`. The next tick is due at most `T` later and wakes `L` late (wake lateness). It sees a failed read and enters DEGRADED_SAFE in that same tick, so the delay is ≤ `T + L` plus that tick's work. A kill just after a good read is the worst case. Measured in this VM: max 9.86 ms in 10 kills, and quiet-host `L` up to 2.39 ms, so a single kill can show slightly more than 10 ms (inference). AC2 states this bound. A bolus in progress stops at that tick. Over any run, the delivered volume is at most `max_rate × (basal time) + Σ accepted bolus volumes`, even with loop stalls (pump expiry and volume cap). The unit tests check this bound on every tick of 200 random runs with faults and stalls.
 
 ## 10. Jitter statistics (FR7, AC3)
 Per tick the loop records:
