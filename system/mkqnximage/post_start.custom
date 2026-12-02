@@ -1,0 +1,3 @@
+# HoldLine: QPLMS starts and restarts every HoldLine process (AC1, AC2).
+# START_P runs it as secpol type plms_t when a policy is used (system/secpol.txt).
+START_P(plms_t) /proc/boot/plms -s all /data/holdline/plms.conf > /data/holdline/log/plms_boot.log 2>&1 &

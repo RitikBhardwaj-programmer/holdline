@@ -36,14 +36,20 @@ static void *hl_hb_thread(void *arg)
     char nm[32];
     snprintf(nm, sizeof nm, "%s/hb", g_hb_name);
     (void)pthread_setname_np(pthread_self(), nm);
+    errno = 0;
     fsp_plms_HandleType *h = fsp_plms_Connect("plms", FSP_PLMS_SETUP_PROCESS_HB);
     if (h == NULL) {
-        fprintf(stderr, "%s: fsp_plms_Connect failed: heartbeat off\n", g_hb_name);
+        fprintf(stderr, "%s: fsp_plms_Connect failed (errno %d): heartbeat off\n", g_hb_name, errno);
         return NULL;
     }
-    for (;;) {
+    printf("%s: QPLMS heartbeat connected\n", g_hb_name);
+    fflush(stdout);
+    for (unsigned n = 0;; n++) {
         fsp_ResultType r = fsp_plms_WatchdogHeartbeat(h);
-        (void)r;
+        if (n == 0 || (r != FSP_OK && n % 50 == 0)) {
+            printf("%s: heartbeat #%u result %d\n", g_hb_name, n, (int)r);
+            fflush(stdout);
+        }
         struct timespec nap = { 0, 100000000 };
         nanosleep(&nap, NULL);
     }

@@ -1,0 +1,5 @@
+# HoldLine: QPLMS and its library go into the boot image (AC1). They land in
+# /proc/boot (implicit destination, like libsecpol). secpolpush is added by --secpol.
+[perms=0755] usr/sbin/plms
+[perms=0755] usr/sbin/plmsctrl
+usr/lib/libplms.so.1

@@ -1,0 +1,15 @@
+# HoldLine binaries and config on the data partition. @REPO@ is replaced by
+# install.sh with the absolute repo path (forward slashes).
+[uid=0 gid=0 dperms=755 type=dir] holdline
+[uid=0 gid=0 dperms=755 type=dir] holdline/bin
+[uid=0 gid=0 dperms=777 type=dir] holdline/log
+[uid=0 gid=0 perms=444] holdline/plms.conf = @REPO@/system/plms.conf
+[uid=0 gid=0 perms=555] holdline/bin/sensor_mgr = @REPO@/build/qnx/stage3/sensor_mgr
+[uid=0 gid=0 perms=555] holdline/bin/pump_mgr = @REPO@/build/qnx/stage3/pump_mgr
+[uid=0 gid=0 perms=555] holdline/bin/control_loop = @REPO@/build/qnx/stage3/control_loop
+[uid=0 gid=0 perms=555] holdline/bin/ai_advisor = @REPO@/build/qnx/stage3/ai_advisor
+[uid=0 gid=0 perms=555] holdline/bin/gateway = @REPO@/build/qnx/stage3/gateway
+[uid=0 gid=0 perms=555] holdline/bin/chaos = @REPO@/build/qnx/stage3/chaos
+[uid=0 gid=0 perms=555] holdline/bin/hl_ctl = @REPO@/build/qnx/stage3/hl_ctl
+[uid=0 gid=0 perms=555] holdline/bin/s3_probe = @REPO@/build/qnx/stage3/s3_probe
+[uid=0 gid=0 perms=555] holdline/bin/g3_restart_time = @REPO@/build/qnx/stage3/g3_restart_time

@@ -6,6 +6,8 @@
  *
  *   ai_advisor [-c cpu] [-p prio] [-W] [-B threads] [-F] [-H]
  *   -W  at start, try open(/dev/pump, O_WRONLY) and log the errno (AC6)
+ *   -X  only that one attempt, then exit (run it under `on -T ai_t` and under another
+ *       type: same binary, only the policy type differs; exit 0 = open worked)
  *   -B  start with N burn threads (AC3 saturation; SCHED_RR at -p, default 10)
  *   -F  burn threads are SCHED_FIFO 50 instead (AC4 contrast, rt-design.md 2)
  *   devctl HL_DCMD_ADV_CTL (from the gateway chaos hooks): TRY_PUMP, BURN_*. */
@@ -258,11 +260,11 @@ static dispatch_context_t *block_named(dispatch_context_t *ctp)
 int main(int argc, char **argv)
 {
     unsigned cpu = HL_PROOF_CPU;
-    bool try_at_start = false, fifo = false, hb = false;
+    bool try_at_start = false, fifo = false, hb = false, once = false;
     int burn = 0;
     int opt;
     const char *logfile = NULL;
-    while ((opt = getopt(argc, argv, "c:p:WB:FHo:")) != -1) {
+    while ((opt = getopt(argc, argv, "c:p:WB:FHo:X")) != -1) {
         switch (opt) {
         case 'c': cpu = (unsigned)atoi(optarg); break;
         case 'p': g_prio = atoi(optarg); break;
@@ -270,9 +272,10 @@ int main(int argc, char **argv)
         case 'B': burn = atoi(optarg); break;
         case 'F': fifo = true; break;
         case 'H': hb = true; break;
+        case 'X': once = true; break;
         case 'o': logfile = optarg; break;
         default:
-            fprintf(stderr, "usage: %s [-c cpu] [-p prio] [-W] [-B threads] [-F] [-H] [-o log]\n", argv[0]);
+            fprintf(stderr, "usage: %s [-c cpu] [-p prio] [-W] [-X] [-B threads] [-F] [-H] [-o log]\n", argv[0]);
             return 2;
         }
     }
@@ -282,6 +285,9 @@ int main(int argc, char **argv)
     }
     if (logfile != NULL && hl_redirect_stdio(logfile) != 0) {
         return 1;
+    }
+    if (once) {
+        return try_pump() == 0 ? 0 : 1;
     }
     (void)pthread_setname_np(pthread_self(), "ai_advisor");
     if (hl_pin_inherit(cpu) == -1) {
