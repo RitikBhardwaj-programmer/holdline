@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "bridge",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["host/bridge/src/server.js", "--ip", "192.168.195.130"],
+      "port": 8790
+    },
+    {
+      "name": "dashboard",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "host/dashboard", "run", "dev"],
+      "port": 5180
+    }
+  ]
+}

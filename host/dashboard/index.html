@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>HoldLine bedside monitor (simulation)</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <h1>HoldLine</h1>
+      <span class="sub">infusion controller on QNX 8.0 &middot; bedside view</span>
+    </div>
+    <p class="sim" role="note">SIMULATION &mdash; not a medical device &middot; synthetic profiles only</p>
+    <div class="linkpill" id="linkpill">connecting&hellip;</div>
+  </header>
+
+  <div class="lostbar" id="lostbar" hidden>
+    <strong>LINK LOST</strong> <span id="lostreason"></span>
+    <span class="lostnote">The infusion runs on QNX without this screen. Values below are the last ones received.</span>
+  </div>
+
+  <main class="grid" id="grid">
+    <section class="vitals" aria-label="Infusion status">
+      <div class="state" id="state" data-state="NONE">
+        <span class="label">Loop state</span>
+        <span class="statename" id="statename">&mdash;</span>
+        <span class="statedetail" id="statedetail"></span>
+      </div>
+      <div class="vital big">
+        <span class="label">Rate</span>
+        <span class="value"><span id="rate">&mdash;</span><small>mL/h</small></span>
+        <span class="detail" id="ratedetail"></span>
+      </div>
+      <div class="vital">
+        <span class="label">Delivered (model)</span>
+        <span class="value"><span id="delivered">&mdash;</span><small>mL</small></span>
+        <span class="detail" id="pumpdelivered"></span>
+      </div>
+      <div class="vital">
+        <span class="label">Line pressure</span>
+        <span class="value"><span id="pressure">&mdash;</span><small>kPa</small></span>
+        <span class="detail" id="drivers"></span>
+      </div>
+      <div class="restart" id="restart">
+        <span class="label">Sensor kill &rarr; recovery</span>
+        <span class="value" id="restartmain">no kill yet</span>
+        <span class="detail" id="restartdetail">Kill /dev/sensor in the chaos panel</span>
+      </div>
+    </section>
+
+    <section class="card chart" aria-label="Rate chart">
+      <h2>Rate and delivered volume <span class="hint">last 60 s</span></h2>
+      <canvas id="ratechart" role="img" aria-label="Rate in mL/h and delivered volume over the last 60 seconds"></canvas>
+    </section>
+
+    <section class="card timing" aria-label="Loop timing">
+      <h2>Control loop timing <span class="hint">measured in this VM &middot; T = 10 ms</span>
+        <button class="ghost small" id="resetwin" type="button">Reset window</button></h2>
+      <div class="timingrow">
+        <div class="nums">
+          <div class="num"><span class="label">Missed deadlines</span><span class="value" id="misses">&mdash;</span><span class="detail" id="missesall"></span></div>
+          <div class="num"><span class="label">Wake lateness</span><span class="value" id="latemax">&mdash;</span><span class="detail" id="latestats"></span></div>
+          <div class="num"><span class="label">Period</span><span class="value" id="permean">&mdash;</span><span class="detail" id="perstats"></span></div>
+        </div>
+        <figure class="hist">
+          <figcaption>Period histogram <span class="hint">25 &micro;s bins, log count</span></figcaption>
+          <canvas id="periodhist" role="img" aria-label="Loop period histogram"></canvas>
+        </figure>
+        <figure class="hist">
+          <figcaption>Wake lateness histogram <span class="hint">25 &micro;s bins, log count</span></figcaption>
+          <canvas id="latehist" role="img" aria-label="Wake lateness histogram"></canvas>
+        </figure>
+      </div>
+    </section>
+
+    <aside class="side">
+      <section class="advisory" id="advisory" data-mode="none" aria-live="polite" aria-label="AI advisory">
+        <div class="advhead"><span class="label">AI advisor</span><span class="advtag">advice only &middot; cannot command</span></div>
+        <p class="advtext" id="advtext">No active advisory.</p>
+        <div class="advbtns" id="advbtns" hidden>
+          <button id="confirm" class="primary" type="button">Confirm STOP</button>
+          <button id="reject" class="ghost" type="button">Reject</button>
+        </div>
+      </section>
+
+      <section class="card controls" aria-label="Operator controls">
+        <h2>Operator</h2>
+        <div class="row">
+          <label for="profile">Profile</label>
+          <select id="profile"></select>
+          <button id="loadprofile" type="button">Load</button>
+        </div>
+        <div class="row">
+          <label for="rateinput">Rate</label>
+          <input id="rateinput" type="number" min="0" step="0.1" value="20" inputmode="decimal" /><span class="unit">mL/h</span>
+          <button id="start" type="button">Start</button>
+          <button id="setrate" type="button">Set rate</button>
+        </div>
+        <div class="row">
+          <label for="bolusinput">Bolus</label>
+          <input id="bolusinput" type="number" min="0" step="0.1" value="1" inputmode="decimal" /><span class="unit">mL</span>
+          <button id="bolus" type="button">Give bolus</button>
+        </div>
+        <div class="row">
+          <button id="stop" class="stop" type="button">Stop infusion</button>
+          <button id="resume" type="button">Resume</button>
+        </div>
+        <p class="note">Limits are enforced on QNX. This screen sends requests and shows what the loop applied.</p>
+      </section>
+
+      <section class="card chaos" aria-label="Chaos panel">
+        <h2>Chaos panel <span class="hint">demo faults</span></h2>
+        <div class="chaosgrid">
+          <button id="c-kill" class="chaosbtn" type="button"><b>Kill /dev/sensor</b><span>SIGKILL sensor_mgr</span></button>
+          <button id="c-burn" class="chaosbtn" type="button"><b>Saturate AI CPU</b><span>SCHED_RR 10, 30 s</span></button>
+          <button id="c-bolus" class="chaosbtn" type="button"><b>Command unsafe bolus</b><span>20 mL request</span></button>
+          <button id="c-aiwrite" class="chaosbtn" type="button"><b>AI tries to write the pump</b><span>open /dev/pump O_WRONLY</span></button>
+        </div>
+        <div class="chaosmini">
+          <button id="c-occl" class="ghost small" type="button">Occlusion ramp</button>
+          <button id="c-occloff" class="ghost small" type="button">Clear occlusion</button>
+          <button id="c-burnoff" class="ghost small" type="button">Stop AI burn</button>
+        </div>
+        <div class="aiwrite" id="aiwrite" hidden>
+          <span class="label">AI write attempt</span>
+          <span class="aiwresult" id="aiwresult"></span>
+          <span class="detail" id="aiwdetail"></span>
+        </div>
+      </section>
+
+      <section class="card log" aria-label="Events">
+        <h2>Events <span class="hint">clamps: requested &rarr; applied</span></h2>
+        <ol id="log" class="loglist"></ol>
+      </section>
+    </aside>
+  </main>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

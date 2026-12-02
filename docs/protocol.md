@@ -2,7 +2,18 @@
 
 The `gateway` process on the QNX VM listens on **TCP 9750** (`gateway -P` changes it; 8765 is refused because the basic-memory writer owns it on the dev host). The wire format is **one JSON object per line** (`\n` ends a message, no pretty printing, UTF-8). Up to 4 clients may connect. There is no login: this is a simulation on a private VMware network (NAT).
 
-The gateway holds **no infusion state**. A client that disconnects, or never connects, changes nothing in the infusion (AC8). The bridge turns "no telemetry for 1 s" into the dashboard's "link lost".
+The gateway holds **no infusion state**. A client that disconnects, or never connects, changes nothing in the infusion (AC8). The dashboard shows "link lost" when the bridge or the gateway link is down, when no telemetry came for 1 s, or when telemetry is `busy` or `stale`.
+
+## Host bridge (Stage 5, `host/bridge`)
+The bridge opens **one gateway connection per browser WebSocket** (so each tab gets the gateway's own `hello` and current advisory) and passes lines both ways unchanged. It adds two kinds of lines of its own:
+- `{"t":"bridge","gateway":"up"|"down","ip":"...","port":9750}` on connect and on every link change; it reconnects with backoff (250 ms doubling to 3 s).
+- `{"t":"error","id":"...","msg":"bridge: ..."}` for a browser message it will not forward (not one JSON object, over 511 bytes, binary) or while the gateway link is down.
+
+Limits: it accepts a WebSocket only from the dashboard's origins (`http://127.0.0.1:5180`, `localhost:5180`, and 5181 for `vite preview`; `--origin` changes the list) or with no `Origin` header (a local non-browser client, which could reach TCP 9750 directly anyway). A frame over 1 KiB closes the socket (1009). A browser that stops reading is dropped once 1 MiB is queued, as the gateway drops slow clients.
+
+The dashboard shows a Confirm as "sent, waiting" until the `result` for that request id arrives; only an `ok` result that is not `REJECTED` shows as confirmed. An `error` or a failed result shows the refusal. On link loss it drops the shown advisory (the gateway sends the current one again on reconnect).
+
+It never builds a command. Known gateway behaviour the dashboard handles: a `dismiss` also sets the advisory's `confirmed` flag (`gateway.c`), so from another screen `confirmed:true` means "answered", not "confirmed".
 
 ## Server to client
 

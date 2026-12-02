@@ -160,3 +160,19 @@ Raw outputs: `docs/traces/stage4_after_review_*.txt`, `stage4_stale_telemetry.tx
 | AC2 | 10 SIGKILLs, QPLMS restart 4.40–9.85 ms (mean 5.84); kill to `DEGRADED_SAFE` 8.98, 4.30, 0.85, 3.60, 8.79, 6.91, 3.14, 2.05, **10.24**, 0.73 ms (max 10.24 ms, 0.24 ms above T, inside T + wake lateness; the run had 3 misses in 4925 ticks and a 16.5 ms max lateness, wake stalls on battery); all 10 back to `RUNNING`; pump 586 733 nL, model 586 737 nL over about 42 s at 50000 uL/h. |
 | AC7 | Advisory 1 at 40.2 kPa, Confirm with the epoch: `CMD kind=5 (STOP) -> ACCEPTED`, `RUNNING->IDLE` 0.25 s after the advisory. |
 | AC8 | Client closed after `rate 40000`: `RUNNING`, 40000 uL/h, delivered 729 897 then 755 345 nL 2 s later. |
+
+## Stage 5: bridge and dashboard against the live VM (2026-12-02)
+Bridge `node host/bridge/src/server.js --ip 192.168.195.130`, Vite on 5180, dashboard in the desktop app's browser pane at 1920x1080. Every action below was a dashboard click (page script clicked the Confirm/Reject buttons where tool round trips were slower than the 8 s between advisory and alarm). Screenshots: `docs/screenshots/stage5_*.jpg`. Timing numbers are "measured in this VM"; the loop's own counters were already at about 5100 misses since its start (41 s max lateness: a VM pause earlier in the day), so the dashboard's timing window starts when the page first sees the histograms.
+
+| Check | Result |
+|---|---|
+| Start | Load SYN-A, Start 20 mL/h: both `ACCEPTED`, `RUNNING`, chart and volume live. |
+| AC5 unsafe bolus | "Unsafe bolus 20 mL: requested 20.000 mL -> applied 5.000 mL (CLAMPED, above profile maximum)"; bolus ran at 500 mL/h until 5 mL. |
+| AC2 kill, SYN-A | **The DEGRADED_SAFE episode is not visible in telemetry.** 3 of 3 kills (2 from the dashboard, 1 from a Python client polling 20 Hz): every 50 ms sample stayed `RUNNING`, `sensor_ok` 1 (QPLMS restarts the driver in 4-10 ms and the loop is back about 30 ms later, Stage 4). The badge says "RUNNING in every sample" and quotes the Stage 4 VM restart numbers. Showing the measured kill-to-DEGRADED_SAFE and restart times live needs a QNX-side telemetry field (follow-up). |
+| AC2 kill, SYN-B (stop-on-fault) | `DEGRADED_SAFE` shown at the first sample, "kill -> DEGRADED_SAFE <= 94 ms, sensor_mgr back (QPLMS) <= 94 ms" (host clock from the click, 50 ms samples: upper bounds), rate 0; RESUME -> `RUNNING` 10 mL/h. Without RESUME the loop went `ALARM` (degraded timeout) about 9 s later, as designed. |
+| AC6 | "AI write attempt REFUSED · EPERM", `ai_advisor open("/dev/pump", O_WRONLY)` errno 1. |
+| AC7 Confirm | Advisory #4 at 40.9 kPa, 5.0 kPa/s while `RUNNING` (46.5 kPa); Confirm -> `Confirm advisory #4 (STOP): ACCEPTED`, `IDLE`. |
+| AC7 Reject | Advisory #5 at 40.6 kPa; Reject sends `dismiss`, "no command sent"; 1.5 s later still `RUNNING` 20 mL/h at 53.3 kPa (the loop's own occlusion alarm at 80 kPa is separate). **Gateway quirk:** a dismissed advisory is re-sent with `confirmed:true`, so the dashboard trusts only its own Confirm/Reject and shows "answered on another screen" otherwise. |
+| AC8 | Bridge process stopped: dashboard "LINK LOST · bridge not reachable", values greyed. A separate TCP client then saw `RUNNING`, 20000 uL/h, delivered 6 593 734 -> 6 615 956 nL in 3.98 s (22 111 nL expected) (`docs/traces/stage5_ac8_bridge_stopped.txt`). Bridge restarted: the page reconnected by itself. |
+| RR AI burn | `burn_ai` (SCHED_RR 10, 30 s) from the chaos panel: 0 misses in 1000 ticks in the window. A smoke check only; AC3 is Stage 6 on a quiet host. |
+| Layout | One screen, no scrolling, at 1920x1080 and 1440x810 (no element overflows). |
