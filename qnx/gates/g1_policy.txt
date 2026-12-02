@@ -1,0 +1,8 @@
+# Gate G1: a trivial security policy, only to prove secpolcompile works
+# (QNX OS System Security Guide, "Example of an uncompiled policy file").
+# Do NOT secpolpush this on the VM: a real policy must also cover sshd,
+# the shell and every other process. The full policy is Stage 4.
+type hello_t;
+type hello_client_t;
+allow_attach hello_t /dev/hl_hello;
+allow hello_client_t hello_t : channel connect;
