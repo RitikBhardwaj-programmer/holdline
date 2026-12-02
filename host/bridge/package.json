@@ -1,0 +1,14 @@
+{
+  "name": "holdline-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "HoldLine host bridge: gateway TCP (JSON lines) <-> browser WebSocket. Keeps no infusion state.",
+  "license": "MIT",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": { "ws": "^8.18.0" }
+}
