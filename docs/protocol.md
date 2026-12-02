@@ -1,0 +1,44 @@
+# Gateway protocol (Stage 4, for the Stage 5 Node bridge)
+
+The `gateway` process on the QNX VM listens on **TCP 9750** (`gateway -P` changes it; 8765 is refused because the basic-memory writer owns it on the dev host). The wire format is **one JSON object per line** (`\n` ends a message, no pretty printing, UTF-8). Up to 4 clients may connect. There is no login: this is a simulation on a private VMware network (NAT).
+
+The gateway holds **no infusion state**. A client that disconnects, or never connects, changes nothing in the infusion (AC8). The bridge turns "no telemetry for 1 s" into the dashboard's "link lost".
+
+## Server to client
+
+| `t` | When | Fields |
+|---|---|---|
+| `hello` | on connect | `proto` (1) |
+| `telemetry` | 20 Hz (every 50 ms) | see below |
+| `advisory` | a new advisory, a change of `active`, a `confirmed` change, and once for each new client | `id`, `active` (0/1), `kind` (`occlusion_trend`), `pressure_pa`, `slope_pa_s`, `rec` = `{cmd, value}` (what a Confirm would send: `stop`), `confirmed` (bool) |
+| `result` | answer to `cmd` or `confirm` | `id` (your request id), `ok`, then `result` (`ACCEPTED`/`CLAMPED`/`REJECTED`), `why` (`hl_reason`, `proto.h`), `requested`, `applied`; or `ok:false` with `errno`, `errname` when the loop could not be reached |
+| `chaos_result` | answer to `chaos` | `id`, `action`, `ok`, `errno`, `t_ns`; for `ai_pump_write` also `ai_open` (`REFUSED`/`SUCCEEDED`) and `errname` of the AI's `open()` |
+| `error` | bad request | `id`, `msg` |
+
+`telemetry` fields: `busy` (true = the seqlock read failed 3 times or the loop is not up; then no other field), `state` (`IDLE`, `RUNNING`, `DEGRADED_SAFE`, `ALARM`), `rate_ulh`, `delivered_nl` (the model, an upper bound), `pump_delivered_nl` (from the pump's last reply), `pressure_pa`, `profile`, `alarms` (bit mask, `state.h`), `sensor_ok`, `pump_ok`, `bolus_active`, `bolus_left_nl`, `tick`, `ticks`, `misses`, `skipped`, `dup`, `late_us` and `period_us` (`min`, `mean`, `max`), `last_late_us`, `clamp` (`req`, `applied`, `count` of the last clamp). Every 10th telemetry line (2 Hz) also has `late_hist` (41 bins of 25 us, the last is overflow) and `period_hist` (bins of 25 us over T +- 500 us, first = underflow, last = overflow).
+
+Units: rate in uL/h, volume in nL, time in us unless a field name says `_ns`, pressure in Pa.
+
+## Client to server
+
+```
+{"op":"cmd","id":"c1","kind":"profile","value":1}
+{"op":"cmd","id":"c2","kind":"start","value":20000,"source":"dashboard"}
+{"op":"cmd","id":"c3","kind":"stop"}
+{"op":"confirm","id":"c4","advisory":7}
+{"op":"dismiss","advisory":7}
+{"op":"chaos","id":"c5","action":"kill_sensor"}
+```
+
+- `cmd.kind`: `profile` (value = drug library id), `start`, `rate`, `bolus`, `stop`, `resume`. `source`: `operator` (default) or `dashboard`. A client **cannot** send `ai_confirmed`: that source exists only for a `confirm`.
+- The loop applies the clamp to every source (AC5). The `result` line says `CLAMPED` and the applied value when it cut a request.
+- `confirm`: valid only for the newest advisory while `active` is 1, and only once. The gateway then sends the advisory's recommendation (`stop`) to the loop with source `AI_CONFIRMED`; rule C11 allows only `stop` and `rate` from that source. Without a `confirm` the AI's advisory never becomes a command (AC7). `dismiss` marks it as used so a later `confirm` of the same id is refused.
+- `chaos` works only when the gateway was built with `-DHOLDLINE_CHAOS` (the default `make -C qnx`). Actions: `kill_sensor` (SIGKILL `sensor_mgr`, AC2), `occlude` / `occlude_off` (pressure ramp 5 kPa/s, the AI advisory demo), `unsafe_bolus` (a 20 mL bolus from `dashboard`: the clamp cuts it, AC5), `burn_ai` / `burn_ai_fifo` / `burn_ai_off` (AI CPU saturation: `SCHED_RR` 10, or `SCHED_FIFO` 50 for the AC4 contrast), `ai_pump_write` (the AI tries `open("/dev/pump", O_WRONLY)`, AC6).
+
+A request line is at most 511 bytes. A client that does not read its socket (send buffer full) is dropped by the gateway, which never waits for a client.
+
+## Quick check from the host
+
+```
+py -3 -I scripts/gw_client.py --seconds 5 --send '{"op":"cmd","id":"c1","kind":"profile","value":1}'
+```

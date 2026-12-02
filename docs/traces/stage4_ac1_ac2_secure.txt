@@ -1,0 +1,90 @@
+### AC1
+ls: /dev/advisor: Operation not permitted
+ls: /dev/chaos: Operation not permitted
+ 1912857 proc/boot/plms                                                                    10r 
+ 1929240 data/holdline/bin/chaos                                                           10r 
+ 1929243 data/holdline/bin/gateway                                                         12r 
+ 1929244 data/holdline/bin/control_loop                                                     1f 
+ 1929244 data/holdline/bin/control_loop                                                     5r 
+ 1929244 data/holdline/bin/control_loop                                                    50f 
+ 1929245 data/holdline/bin/ai_advisor                                                      10r 
+ 1929245 data/holdline/bin/ai_advisor                                                      12r 
+ 1929246 data/holdline/bin/pump_mgr                                                        10f 
+ 1929246 data/holdline/bin/pump_mgr                                                        50f 
+ 1929247 data/holdline/bin/sensor_mgr                                                      10f 
+ 1929247 data/holdline/bin/sensor_mgr                                                      50f 
+nr--r--r--  1 root root 0 2026-12-02 09:33 /dev/sensor
+nrw-rw----  1 root root 0 2026-12-02 09:33 /dev/pump
+plmsctrl: 	 ai_advisor            	 STARTED              	 1929245 
+plmsctrl: 	 chaos                 	 STARTED              	 1929240 
+plmsctrl: 	 component             	 status               	 pid 
+plmsctrl: 	 control_loop          	 STARTED              	 1929244 
+plmsctrl: 	 gateway               	 STARTED              	 1929243 
+plmsctrl: 	 pump_mgr              	 STARTED              	 1929246 
+plmsctrl: 	 sensor_mgr            	 STARTED              	 1929247 
+state=IDLE rate_ulh=0 delivered_nl=0 pump_delivered_nl=0 pressure_pa=15130 profile=0 alarms=0x0 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+ticks=802 misses=1 skipped=0 dup=0 lateness_us min/mean/max=834/1235/7284 clamp=0->0 (x0)
+### AC2 (10 kills under QPLMS, secure image)
+result=ACCEPTED why=0 requested=1 applied=1
+result=ACCEPTED why=0 requested=50000 applied=50000
+g3: old pid 1929247, new pid 2056223, restart 4.738 ms, kill_t_ns=152005999881
+g3: old pid 2056223, new pid 2084895, restart 4.150 ms, kill_t_ns=156025662830
+g3: old pid 2084895, new pid 2113567, restart 4.365 ms, kill_t_ns=160045805271
+g3: old pid 2113567, new pid 2142239, restart 4.764 ms, kill_t_ns=164065223524
+g3: old pid 2142239, new pid 2170911, restart 4.391 ms, kill_t_ns=168088512102
+g3: old pid 2170911, new pid 2199583, restart 4.085 ms, kill_t_ns=172108535277
+g3: old pid 2199583, new pid 2228255, restart 7.085 ms, kill_t_ns=176128160714
+g3: old pid 2228255, new pid 2256927, restart 4.250 ms, kill_t_ns=180153638368
+g3: old pid 2256927, new pid 2285599, restart 4.534 ms, kill_t_ns=184174358158
+g3: old pid 2285599, new pid 2314271, restart 6.395 ms, kill_t_ns=188194542358
+t_ns=147987072282 STATE IDLE->RUNNING delivered_nl=0
+t_ns=152015477116 SENSOR_FAIL errno=9 (Bad file descriptor)
+t_ns=152015477607 STATE RUNNING->DEGRADED_SAFE delivered_nl=55835
+t_ns=152025652801 SENSOR_OK
+t_ns=152045675154 STATE DEGRADED_SAFE->RUNNING delivered_nl=56254
+t_ns=156035310380 SENSOR_FAIL errno=9 (Bad file descriptor)
+t_ns=156035310690 STATE RUNNING->DEGRADED_SAFE delivered_nl=111666
+t_ns=156045584257 SENSOR_OK
+t_ns=156065604229 STATE DEGRADED_SAFE->RUNNING delivered_nl=112087
+t_ns=160055672709 SENSOR_FAIL errno=9 (Bad file descriptor)
+t_ns=160055673230 STATE RUNNING->DEGRADED_SAFE delivered_nl=167505
+t_ns=160065438203 SENSOR_OK
+t_ns=160085631240 STATE DEGRADED_SAFE->RUNNING delivered_nl=167920
+t_ns=164065646509 SENSOR_FAIL errno=9 (Bad file descriptor)
+t_ns=164065646840 STATE RUNNING->DEGRADED_SAFE delivered_nl=223199
+t_ns=164076021944 SENSOR_OK
+t_ns=164095462629 STATE DEGRADED_SAFE->RUNNING delivered_nl=223612
+t_ns=168095578179 SENSOR_FAIL errno=9 (Bad file descriptor)
+t_ns=168095578329 STATE RUNNING->DEGRADED_SAFE delivered_nl=279170
+t_ns=168105573540 SENSOR_OK
+t_ns=168125265124 STATE DEGRADED_SAFE->RUNNING delivered_nl=279582
+t_ns=172115250786 SENSOR_FAIL errno=9 (Bad file descriptor)
+t_ns=172115252039 STATE RUNNING->DEGRADED_SAFE delivered_nl=334999
+t_ns=172125666637 SENSOR_OK
+t_ns=172145433664 STATE DEGRADED_SAFE->RUNNING delivered_nl=335418
+t_ns=176135782598 SENSOR_FAIL errno=9 (Bad file descriptor)
+t_ns=176135783730 STATE RUNNING->DEGRADED_SAFE delivered_nl=390840
+t_ns=176145465675 SENSOR_OK
+t_ns=176165734507 STATE DEGRADED_SAFE->RUNNING delivered_nl=391255
+t_ns=180155402084 SENSOR_FAIL errno=9 (Bad file descriptor)
+t_ns=180155402745 STATE RUNNING->DEGRADED_SAFE delivered_nl=446668
+t_ns=180165417182 SENSOR_OK
+t_ns=180185839817 STATE DEGRADED_SAFE->RUNNING delivered_nl=447090
+t_ns=184175266456 SENSOR_FAIL errno=9 (Bad file descriptor)
+t_ns=184175266767 STATE RUNNING->DEGRADED_SAFE delivered_nl=502499
+t_ns=184185344023 SENSOR_OK
+t_ns=184205458842 STATE DEGRADED_SAFE->RUNNING delivered_nl=502918
+t_ns=188195789291 SENSOR_FAIL errno=9 (Bad file descriptor)
+t_ns=188195789611 STATE RUNNING->DEGRADED_SAFE delivered_nl=558340
+t_ns=188205688038 SENSOR_OK
+t_ns=188225549254 STATE DEGRADED_SAFE->RUNNING delivered_nl=558753
+state=RUNNING rate_ulh=50000 delivered_nl=586538 pump_delivered_nl=586540 pressure_pa=24870 profile=1 alarms=0x0 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+ticks=5028 misses=5 skipped=0 dup=0 lateness_us min/mean/max=806/1237/9086 clamp=0->0 (x0)
+pump delivered_nl=586606 cur_rate_ulh=50000 flags=0x0
+plmsctrl: 	 component             	 status               	 pid 
+plmsctrl: 	 sensor_mgr            	 STARTED              	 2314271 
+plmsctrl: 	 pump_mgr              	 STARTED              	 1929246 
+plmsctrl: 	 control_loop          	 STARTED              	 1929244 
+plmsctrl: 	 ai_advisor            	 STARTED              	 1929245 
+plmsctrl: 	 gateway               	 STARTED              	 1929243 
+plmsctrl: 	 chaos                 	 STARTED              	 1929240 

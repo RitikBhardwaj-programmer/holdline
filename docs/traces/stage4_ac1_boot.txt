@@ -1,0 +1,27 @@
+### AC1: fresh boot of the secure image, nothing started by hand
+plmsctrl: 	 component             	 status               	 pid 
+plmsctrl: 	 sensor_mgr            	 STARTED              	 401437 
+plmsctrl: 	 pump_mgr              	 STARTED              	 401436 
+plmsctrl: 	 control_loop          	 STARTED              	 401435 
+plmsctrl: 	 ai_advisor            	 STARTED              	 401434 
+plmsctrl: 	 gateway               	 STARTED              	 401433 
+plmsctrl: 	 chaos                 	 STARTED              	 401432 
+
+  385046 proc/boot/plms                                                                   plms_t           
+  401432 data/holdline/bin/chaos                                                          chaos_t          
+  401433 data/holdline/bin/gateway                                                        gateway_t        
+  401434 data/holdline/bin/ai_advisor                                                     ai_t             
+  401435 data/holdline/bin/control_loop                                                   ctl_t            
+  401436 data/holdline/bin/pump_mgr                                                       pump_t           
+  401437 data/holdline/bin/sensor_mgr                                                     sensor_t         
+
+state=IDLE rate_ulh=0 delivered_nl=0 pump_delivered_nl=0 pressure_pa=15395 profile=0 alarms=0x0 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+ticks=2389 misses=7 skipped=3 dup=0 lateness_us min/mean/max=854/1343/33325 clamp=0->0 (x0)
+ai_advisor: /dev/advisor attached, pid 401434, cpu 1, SCHED_RR 10
+ai_advisor: AC6 open(/dev/pump, O_WRONLY): REFUSED errno=1 (Operation not permitted)
+
+### AC6, same binary
+ai_advisor: AC6 open(/dev/pump, O_WRONLY): REFUSED errno=1 (Operation not permitted)
+rc=1 under ai_t
+ai_advisor: AC6 open(/dev/pump, O_WRONLY): SUCCEEDED
+rc=0 under user_root_t (the shell)

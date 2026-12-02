@@ -1,0 +1,29 @@
+### AC8: command over TCP, then the client closes
+[  0.00s] {"t":"hello","proto":1}
+[  0.00s] {"t":"result","id":"a1","ok":true,"result":"ACCEPTED","why":0,"requested":1,"applied":1}
+[  0.00s] {"t":"result","id":"a3","ok":true,"result":"ACCEPTED","why":0,"requested":30000,"applied":30000}
+[  0.05s] {"t": "telemetry", "busy": false, "state": "RUNNING", "rate_ulh": 30000, "delivered_nl": 6796327, "pump_delivered_nl": 6796319, "pressure_pa
+[  0.19s] {"t":"advisory","id":2,"active":0,"kind":"occlusion_trend","pressure_pa":23635,"slope_pa_s":4998,"rec":{"cmd":"stop","value":0},"confirmed":
+telemetry: 21 lines in 0.96s = 20.8 Hz
+client closed the connection
+state=RUNNING rate_ulh=40000 delivered_nl=6812552 pump_delivered_nl=6812543 pressure_pa=17550 profile=1 alarms=0x0 senso
+pump delivered_nl=6812673 cur_rate_ulh=40000 flags=0x0
+state=RUNNING rate_ulh=40000 delivered_nl=6837773 pump_delivered_nl=6837765 pressure_pa=23800 profile=1 alarms=0x0 senso
+pump delivered_nl=6837899 cur_rate_ulh=40000 flags=0x0
+state=RUNNING rate_ulh=40000 delivered_nl=6863105 pump_delivered_nl=6863097 pressure_pa=15200 profile=1 alarms=0x0 senso
+pump delivered_nl=6863197 cur_rate_ulh=40000 flags=0x0
+gateway: client closed (peer closed)
+gateway: client connected
+gateway: client closed (Connection reset by peer)
+result=ACCEPTED why=0 requested=0 applied=0
+### AC3-style smoke, 30 s AI burn (battery host)
+ticks=29584 misses=22 skipped=1 dup=0 lateness_us min/mean/max=777/1230/13910 clamp=20000->5000 (x3)
+[  0.00s] {"t":"chaos_result","id":"b1","action":"burn_ai","ok":true,"errno":0,"t_ns":0}
+[ 30.22s] {"t":"chaos_result","id":"b2","action":"burn_ai_off","ok":true,"errno":0,"t_ns":0}
+ticks=32731 misses=22 skipped=1 dup=0 lateness_us min/mean/max=777/1228/13910 clamp=20000->5000 (x3)
+ai_advisor: advisory id=2 cleared
+ai_advisor: burn on, 2 threads, SCHED_RR 10
+ai_advisor: burn off
+### baseline 30 s without burn
+ticks=32752 misses=22 skipped=1 dup=0 lateness_us min/mean/max=777/1228/13910 clamp=20000->5000 (x3)
+ticks=35778 misses=24 skipped=1 dup=0 lateness_us min/mean/max=777/1227/13910 clamp=20000->5000 (x3)

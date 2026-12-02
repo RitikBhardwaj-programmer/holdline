@@ -1,0 +1,72 @@
+######## proof b
+result=ACCEPTED why=0 requested=1 applied=1
+result=ACCEPTED why=0 requested=50000 applied=50000
+result=ACCEPTED why=0 requested=3000 applied=3000
+state=RUNNING rate_ulh=500000 delivered_nl=1042264 pump_delivered_nl=1042264 pressure_pa=19230 profile=1 alarms=0x0 sensor_ok=1 pump_ok=1 bolus=1 bolus_left_nl=2722190
+g3: old pid 2314271, new pid 2486303, restart 4.619 ms, kill_t_ns=205057549821
+state=RUNNING rate_ulh=50000 delivered_nl=1072789 pump_delivered_nl=1072788 pressure_pa=24975 profile=1 alarms=0x0 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+pump delivered_nl=1072975 cur_rate_ulh=50000 flags=0x0
+state=RUNNING rate_ulh=50000 delivered_nl=1100804 pump_delivered_nl=1100801 pressure_pa=15125 profile=1 alarms=0x0 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+result=ACCEPTED why=0 requested=0 applied=0
+t_ns=201023774006 STATE RUNNING->IDLE delivered_nl=736392
+t_ns=201030398933 STATE IDLE->RUNNING delivered_nl=736532
+t_ns=205065657671 STATE RUNNING->DEGRADED_SAFE delivered_nl=1045010
+t_ns=205095297215 STATE DEGRADED_SAFE->RUNNING delivered_nl=1045422
+######## proof c
+result=ACCEPTED why=0 requested=1 applied=1
+result=ACCEPTED why=0 requested=20000 applied=20000
+--- rate 500000 uL/h (profile max 100000)
+result=CLAMPED why=3 requested=500000 applied=100000
+result=ACCEPTED why=0 requested=20000 applied=20000
+--- bolus 20000 uL (profile max 5000), by dashboard
+result=REJECTED why=10 requested=20000 applied=0
+--- second bolus during the first (must be rejected)
+result=REJECTED why=10 requested=1000 applied=0
+state=RUNNING rate_ulh=20000 delivered_nl=1328968 pump_delivered_nl=1328965 pressure_pa=24875 profile=1 alarms=0x0 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+ticks=11508 misses=12 skipped=1 dup=0 lateness_us min/mean/max=806/1243/13910 clamp=500000->100000 (x1)
+pump delivered_nl=1329014 cur_rate_ulh=20000 flags=0x0
+result=ACCEPTED why=0 requested=0 applied=0
+t_ns=215018659032 CMD kind=3 -> CLAMPED why=3 requested=500000 applied=100000
+t_ns=215018659032 CLAMP requested=500000 applied=100000
+t_ns=215026878814 CMD kind=4 -> REJECTED why=10 requested=20000 applied=0
+t_ns=215031357888 CMD kind=4 -> REJECTED why=10 requested=1000 applied=0
+######## proof d
+result=ACCEPTED why=0 requested=2 applied=2
+result=ACCEPTED why=0 requested=10000 applied=10000
+g3: old pid 2486303, new pid 2801695, restart 5.593 ms, kill_t_ns=257272106463
+--- sensor back, no RESUME yet:
+state=DEGRADED_SAFE rate_ulh=0 delivered_nl=1334662 pump_delivered_nl=1334659 pressure_pa=24945 profile=2 alarms=0x1 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+pump delivered_nl=1334659 cur_rate_ulh=0 flags=0x0
+result=ACCEPTED why=0 requested=0 applied=10000
+state=RUNNING rate_ulh=10000 delivered_nl=1337438 pump_delivered_nl=1337435 pressure_pa=19850 profile=2 alarms=0x0 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+pump delivered_nl=1337482 cur_rate_ulh=10000 flags=0x0
+result=ACCEPTED why=0 requested=0 applied=0
+######## proof a
+result=ACCEPTED why=0 requested=1 applied=1
+ticks=12057 misses=13 skipped=1 dup=0 lateness_us min/mean/max=806/1242/13910 clamp=500000->100000 (x1)
+result=ACCEPTED why=0 requested=20000 applied=20000
+state=RUNNING rate_ulh=20000 delivered_nl=1670828 pump_delivered_nl=1670825 pressure_pa=18650 profile=1 alarms=0x0 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+ticks=18059 misses=14 skipped=1 dup=0 lateness_us min/mean/max=777/1233/13910 clamp=500000->100000 (x1)
+pump delivered_nl=1670852 cur_rate_ulh=20000 flags=0x0
+result=ACCEPTED why=0 requested=0 applied=0
+######## proof c again (plmsctrl restart is refused for this shell type by the policy: EPERM; the bolus lockout of proof b had expired by now)
+plmsctrl: action restart failed. Operation not permitted
+result=ACCEPTED why=0 requested=1 applied=1
+result=ACCEPTED why=0 requested=20000 applied=20000
+--- rate 500000 uL/h (profile max 100000)
+result=CLAMPED why=3 requested=500000 applied=100000
+result=ACCEPTED why=0 requested=20000 applied=20000
+--- bolus 20000 uL (profile max 5000), by dashboard
+result=CLAMPED why=3 requested=20000 applied=5000
+--- second bolus during the first (must be rejected)
+result=REJECTED why=4 requested=1000 applied=0
+state=RUNNING rate_ulh=20000 delivered_nl=6698715 pump_delivered_nl=6698710 pressure_pa=17050 profile=1 alarms=0x0 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+ticks=23291 misses=18 skipped=1 dup=0 lateness_us min/mean/max=777/1230/13910 clamp=20000->5000 (x3)
+pump delivered_nl=6698784 cur_rate_ulh=20000 flags=0x0
+result=ACCEPTED why=0 requested=0 applied=0
+t_ns=215031357888 CMD kind=4 -> REJECTED why=10 requested=1000 applied=0
+t_ns=332852210541 CMD kind=3 -> CLAMPED why=3 requested=500000 applied=100000
+t_ns=332852210541 CLAMP requested=500000 applied=100000
+t_ns=332858659282 CMD kind=4 -> CLAMPED why=3 requested=20000 applied=5000
+t_ns=332858659282 CLAMP requested=20000 applied=5000
+t_ns=332863565048 CMD kind=4 -> REJECTED why=4 requested=1000 applied=0
