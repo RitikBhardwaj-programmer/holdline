@@ -196,15 +196,15 @@ The loop sees the kill as `EBADF` (9). The DEGRADED_SAFE-to-RUNNING time for SYN
 Runner: `sh scripts/vm-proof-stage6.sh ac1|ac2|run|contrast <ip> ...`. It runs on the Windows host (Git Bash), drives the VM over ssh and the gateway over TCP, and stops if the host is not on AC. Helpers: `scripts/stage6_client.py` (gateway client) and `scripts/stage6_trace.py` (trace summary, `--excerpt TICK`). Raw outputs: `docs/traces/stage6_*.txt` and `stage6_*_trace.json`. The 3.3–3.6 MB `.kev` files and the full `traceprinter` text stay in `build/s6/` (not committed; a re-run makes new ones). **Host:** on AC (`BatteryStatus` 2, checked by the runner before each timing run), minimum processor state 100% on AC, the VM running; other host apps were not closed. All numbers are "measured in this VM", not a hard real-time guarantee.
 
 ### Image rebuild
-- `make -C qnx clean` then `make -C qnx` (CHAOS=1, `qcc -Wall -Wextra -Werror`) at 7f9c068, plus two config changes: `control_loop -T` in `system/plms.conf` (tick markers in the trace) and a new secpol type `trace_t` (rt-design 12c).
+- `make -C qnx clean` then `make -C qnx` (CHAOS=1, `qcc -Wall -Wextra -Werror`) at ac47cd0, plus two config changes: `control_loop -T` in `system/plms.conf` (tick markers in the trace) and a new secpol type `trace_t` (rt-design 12c).
 - `sh system/mkqnximage/install.sh`, then `mkqnximage ... --secpol=secure --policy=system/secpol.txt --clean`, twice. The first image refused `tracelogger` from the shell (`tracelog_start: Operation not permitted`). The image policy cannot be replaced at run time (`secpolpush`: "Operation not permitted"), so `trace_t` was added and the image rebuilt. `vhv.enable = "FALSE"` stayed set both times.
 - **Snapshot:** the VM had no snapshot (`vmrun listSnapshots`: 0), so `--clean` broke none, and there is none now. `vmrun stop soft` hangs on this VM (no VMware Tools in QNX); `stop hard` was used, with the VM idle.
 - DHCP gave `192.168.195.128` to the first image and `192.168.195.131` to the second (`scripts/vm-wait.sh`). `.claude/launch.json` now points the bridge at .131.
 
 ### AC1 re-check — met
-Cold boot of the final image: `plmsctrl listall` shows all six components `STARTED`, each as its own type (`sensor_t`, `pump_t`, `ctl_t`, `ai_t`, `gateway_t`, `chaos_t`; QPLMS `plms_t`). Nothing was started by hand. `control_loop` runs as `control_loop -i -T -c 1 -o ...`. The six binaries on the VM have the same `cksum` as `build/qnx/stage3` built from 7f9c068 (`control_loop` 3250186474 33040), so the deployed loop is the 7f9c068 one. Raw: `docs/traces/stage6_ac1.txt` (taken after the runs below, hence the new pids). AC6 with the new policy: `ai_advisor`'s `open(/dev/pump, O_WRONLY)` is still `REFUSED errno=1 (EPERM)` (its log at start).
+Cold boot of the final image: `plmsctrl listall` shows all six components `STARTED`, each as its own type (`sensor_t`, `pump_t`, `ctl_t`, `ai_t`, `gateway_t`, `chaos_t`; QPLMS `plms_t`). Nothing was started by hand. `control_loop` runs as `control_loop -i -T -c 1 -o ...`. The six binaries on the VM have the same `cksum` as `build/qnx/stage3` built from ac47cd0 (`control_loop` 3250186474 33040), so the deployed loop is the ac47cd0 one. Raw: `docs/traces/stage6_ac1.txt` (taken after the runs below, hence the new pids). AC6 with the new policy: `ai_advisor`'s `open(/dev/pump, O_WRONLY)` is still `REFUSED errno=1 (EPERM)` (its log at start).
 
-### AC2 re-check of the 7f9c068 fault stamps — met
+### AC2 re-check of the ac47cd0 fault stamps — met
 `vm-proof-stage6.sh ac2`: SYN-A 50000 uL/h, 10 chaos `kill_sensor` actions 4 s apart through the gateway. The times are the latched `fault` fields and the chaos reply (all VM `CLOCK_MONOTONIC`). Raw: `docs/traces/stage6_ac2.txt`.
 
 | Kill | kill -> DEGRADED_SAFE | kill -> RUNNING | restart (new pid serves) | latched >= kill |
@@ -220,7 +220,7 @@ Cold boot of the final image: `plmsctrl listall` shows all six components `START
 | 9 | 5.81 | 36.01 | 4.40 | yes |
 | 10 | 6.03 | 35.86 | 2.46 | yes |
 
-- Max kill -> DEGRADED_SAFE 8.68 ms (< T = 10 ms). `degraded_t_ns` and `sensor_fail_t_ns` were at or after the kill `t_ns` in 10 of 10 kills (the 7f9c068 fix: stamp after the sensor read). The loop saw `EBADF` (9) each time.
+- Max kill -> DEGRADED_SAFE 8.68 ms (< T = 10 ms). `degraded_t_ns` and `sensor_fail_t_ns` were at or after the kill `t_ns` in 10 of 10 kills (the ac47cd0 fix: stamp after the sensor read). The loop saw `EBADF` (9) each time.
 - Volume over the 42.25 s infusion: model 586 805 nL, pump 586 805 nL; expected at 50000 uL/h 586 807 nL; profile bound (100000 uL/h) 1 173 615 nL. 0 misses in 13 204 ticks, max lateness 4.59 ms.
 
 ### AC3: 30 s AI saturation of CPU 1 — met
@@ -295,7 +295,7 @@ Lateness of tick 683 (corrected after the Antigravity review): the 14.16 ms is r
 Not verified: the dashboard text "N pump-expiry stalls" in the browser (unit-tested parse only).
 
 ### Antigravity review fixes (2026-12-03, third commit)
-Review: `.handoff/2026-12-03-preship-fixes-review-return.md` (findings 1-8 on 5309465..67cafa3). Fixed in code: 1 (pump flags) and 4 (request ids); docs: 6, 7, 8; known limits: 2, 3, 5 (rt-design 12d). Same image, IP .131, host on AC; deployed binaries match `build/qnx/stage3` (`cksum`), all six `STARTED`. Raw: `docs/traces/preship_review2_checks.txt`, `preship_ac2_final.txt`, `stage6_preship_ac3e*`.
+Review: `.handoff/2026-12-03-preship-fixes-review-return.md` (findings 1-8 on f0788ab..652cbe2). Fixed in code: 1 (pump flags) and 4 (request ids); docs: 6, 7, 8; known limits: 2, 3, 5 (rt-design 12d). Same image, IP .131, host on AC; deployed binaries match `build/qnx/stage3` (`cksum`), all six `STARTED`. Raw: `docs/traces/preship_review2_checks.txt`, `preship_ac2_final.txt`, `stage6_preship_ac3e*`.
 
 | Check | Result |
 |---|---|
@@ -306,7 +306,7 @@ Review: `.handoff/2026-12-03-preship-fixes-review-return.md` (findings 1-8 on 53
 | AC3, run e (final binaries) | window 3539 ticks, **0 misses**, `stalls=0`, state `RUNNING`; lateness mean 1093 us, max 1776 us since the loop start; trace 0 `DEADLINE_MISS`, 0 ticks over 5 ms late, READY to RUNNING max 90 us; burners 49.0% + 49.0% of CPU 1; no HoldLine thread on CPU 0 that should not be; telemetry longest gap 59 ms. One run was needed. |
 
 ## Stage 7: dashboard check and AC3 screenshot (2026-12-03)
-Same image and binaries as the Antigravity review fixes (961a818), IP 192.168.195.131 (`scripts/vm-wait.sh`), host on AC (`BatteryStatus` 2). Bridge from `.claude/launch.json`; the Vite server on 5180 was already running from Stage 6. All numbers are "measured in this VM".
+Same image and binaries as the Antigravity review fixes (8c2b823), IP 192.168.195.131 (`scripts/vm-wait.sh`), host on AC (`BatteryStatus` 2). Bridge from `.claude/launch.json`; the Vite server on 5180 was already running from Stage 6. All numbers are "measured in this VM".
 
 | Check | Result |
 |---|---|
