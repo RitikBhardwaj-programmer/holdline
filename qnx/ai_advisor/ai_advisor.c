@@ -34,7 +34,7 @@
 #define ADV_CLEAR_SLOPE_PA_S 1000
 #define ADV_CLEAR_PRESSURE_PA 30000
 #define MAX_BURN 8
-#define BURN_MAX_SECONDS 300
+#define BURN_MAX_SECONDS 30 /* M3: the demo needs 30 s; a longer burn is refused */
 
 static resmgr_connect_funcs_t g_connect;
 static resmgr_io_funcs_t g_io;
@@ -322,7 +322,7 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
     switch (c.op) {
     case HL_ADV_OP_TRY_PUMP: c.result = try_pump(); break;
     case HL_ADV_OP_BURN_RR:
-        c.result = burn_prepare(c.arg, SCHED_RR, g_prio, c.seconds);
+        c.result = burn_prepare(c.arg, SCHED_RR, g_prio, c.seconds > 0 ? c.seconds : 30); /* M3: never unbounded */
         go = c.result == 0;
         break;
     case HL_ADV_OP_BURN_FIFO50:

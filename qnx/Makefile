@@ -10,7 +10,7 @@ COMMON  = common/state.c common/clamp.c common/druglib.c common/jitter.c
 HDRS    = hl_qnx.h hl_rm.h common/proto.h common/state.h common/jitter.h
 CHAOS  ?= 1
 
-ALL = $(OUT)/sensor_mgr $(OUT)/pump_mgr $(OUT)/control_loop $(OUT)/hl_ctl $(OUT)/s3_probe $(OUT)/s4_probe \
+ALL = $(OUT)/sensor_mgr $(OUT)/pump_mgr $(OUT)/control_loop $(OUT)/hl_ctl $(OUT)/s3_probe $(OUT)/s4_probe $(OUT)/h2_probe \
       $(OUT)/ai_advisor $(OUT)/gateway $(OUT)/g3_restart_time
 ifeq ($(CHAOS),1)
 ALL += $(OUT)/chaos
@@ -40,11 +40,14 @@ $(OUT)/s3_probe: probes/s3_probe.c $(HDRS) | $(OUT)
 $(OUT)/s4_probe: probes/s4_probe.c $(HDRS) | $(OUT)
 	$(CC) $(CFLAGS) -o $@ $<
 
+$(OUT)/h2_probe: probes/h2_probe.c $(HDRS) | $(OUT)
+	$(CC) $(CFLAGS) -o $@ $<
+
 $(OUT)/ai_advisor: ai_advisor/ai_advisor.c $(HDRS) | $(OUT)
 	$(CC) $(CFLAGS) $(CHAOSFLAG) -o $@ $< -lsecpol -lplms
 
-$(OUT)/gateway: gateway/gateway.c $(COMMON) $(HDRS) | $(OUT)
-	$(CC) $(CFLAGS) $(CHAOSFLAG) -o $@ gateway/gateway.c $(COMMON) -lsocket
+$(OUT)/gateway: gateway/gateway.c common/json.c common/json.h $(COMMON) $(HDRS) | $(OUT)
+	$(CC) $(CFLAGS) $(CHAOSFLAG) -o $@ gateway/gateway.c common/json.c $(COMMON) -lsocket
 
 $(OUT)/g3_restart_time: gates/g3_restart_time.c | $(OUT)
 	$(CC) $(CFLAGS) -o $@ $<

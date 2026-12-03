@@ -26,6 +26,7 @@ typedef enum {
 #define HL_ALARM_DEGRADED_TIMEOUT 0x8u
 #define HL_ALARM_SENSOR_FLAP 0x10u
 #define HL_ALARM_CLOCK 0x20u                  /* a tick time went backwards */
+#define HL_ALARM_STALL 0x40u                  /* the loop stalled past the pump expiry */
 
 typedef struct {
     int64_t now_ns;      /* tick wake time */

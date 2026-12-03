@@ -1,0 +1,133 @@
+# Pre-ship H1 on the VM (2026-12-03): SIGSTOP control_loop 1 s during SYN-A 20000 uL/h.
+# Run: ssh root@VM 'ksh -s' < script. The script:
+#   # Runs ON THE VM (ksh). H1: SIGSTOP control_loop longer than the 2 T pump expiry
+#   # during an infusion, SIGCONT, and check for ALARM STALL with no silent restart.
+#   # Also M1 from the shell: an AI_CONFIRMED rate raise is refused.
+#   B=/data/holdline/bin
+#   L=/data/holdline/log
+#   $B/hl_ctl stop >/dev/null
+#   $B/hl_ctl profile 1
+#   $B/hl_ctl start 20000
+#   sleep 1
+#   echo "--- M1: AI_CONFIRMED rate raise 30000 and lower 15000 (shell hl_ctl, source ai)"
+#   $B/hl_ctl rate 30000 ai
+#   $B/hl_ctl rate 15000 ai
+#   $B/hl_ctl rate 20000
+#   sleep 1
+#   echo "--- before the stall"
+#   $B/hl_ctl status
+#   $B/hl_ctl pump
+#   p=$(pidin -p control_loop -f a | tail -1 | tr -d ' ')
+#   echo "--- SIGSTOP control_loop pid $p for 1 s (100 T)"
+#   kill -STOP $p
+#   sleep 1
+#   echo "--- pump during the stall (expected rate 0, its own watchdog)"
+#   $B/hl_ctl pump
+#   kill -CONT $p
+#   sleep 1
+#   echo "--- 1 s after SIGCONT (expected ALARM, alarms 0x40, rate 0)"
+#   $B/hl_ctl status
+#   $B/hl_ctl pump
+#   sleep 3
+#   echo "--- 4 s after SIGCONT (expected still ALARM, rate 0: no silent restart)"
+#   $B/hl_ctl status
+#   $B/hl_ctl pump
+#   echo "--- RESUME"
+#   $B/hl_ctl resume
+#   sleep 1
+#   $B/hl_ctl status
+#   $B/hl_ctl pump
+#   $B/hl_ctl stop
+#   echo "--- control_loop log (state changes and commands)"
+#   tail -14 $L/control_loop.log
+# Output:
+result=ACCEPTED why=0 requested=1 applied=1
+result=ACCEPTED why=0 requested=20000 applied=20000
+--- M1: AI_CONFIRMED rate raise 30000 and lower 15000 (shell hl_ctl, source ai)
+result=REJECTED why=11 requested=30000 applied=0
+result=ACCEPTED why=0 requested=15000 applied=15000
+result=ACCEPTED why=0 requested=20000 applied=20000
+--- before the stall
+state=RUNNING rate_ulh=20000 delivered_nl=11166 pump_delivered_nl=11166 pressure_pa=16055 profile=1 alarms=0x0 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+ticks=2378 misses=1 skipped=0 dup=0 lateness_us min/mean/max=716/1028/5517 clamp=0->0 (x0)
+pump delivered_nl=11185 cur_rate_ulh=20000 flags=0x0
+--- SIGSTOP control_loop pid 3985436 for 1 s (100 T)
+--- pump during the stall (expected rate 0, its own watchdog)
+pump delivered_nl=11333 cur_rate_ulh=0 flags=0x1
+--- 1 s after SIGCONT (expected ALARM, alarms 0x40, rate 0)
+state=ALARM rate_ulh=0 delivered_nl=11333 pump_delivered_nl=11333 pressure_pa=24040 profile=1 alarms=0x40 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+ticks=2480 misses=101 skipped=100 dup=0 lateness_us min/mean/max=716/1431/1001668 clamp=0->0 (x0)
+pump delivered_nl=11333 cur_rate_ulh=0 flags=0x0
+--- 4 s after SIGCONT (expected still ALARM, rate 0: no silent restart)
+state=ALARM rate_ulh=0 delivered_nl=11333 pump_delivered_nl=11333 pressure_pa=19095 profile=1 alarms=0x40 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+ticks=2781 misses=101 skipped=100 dup=0 lateness_us min/mean/max=716/1386/1001668 clamp=0->0 (x0)
+pump delivered_nl=11333 cur_rate_ulh=0 flags=0x0
+--- RESUME
+result=ACCEPTED why=0 requested=0 applied=20000
+state=RUNNING rate_ulh=20000 delivered_nl=16834 pump_delivered_nl=16834 pressure_pa=24145 profile=1 alarms=0x0 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+ticks=2882 misses=101 skipped=100 dup=0 lateness_us min/mean/max=716/1373/1001668 clamp=0->0 (x0)
+pump delivered_nl=16894 cur_rate_ulh=20000 flags=0x0
+result=ACCEPTED why=0 requested=0 applied=0
+--- control_loop log (state changes and commands)
+t_ns=3344145911170 TIMER_REARM tick=1410 lateness_us=5517 next_grid=1411
+t_ns=3344145954443 DEADLINE_MISS tick=1410 lateness_us=5517 work_us=50
+t_ns=3351789811894 CMD kind=5 -> ACCEPTED why=0 requested=0 applied=0
+t_ns=3351791905127 CMD kind=1 -> ACCEPTED why=0 requested=1 applied=1
+t_ns=3351794017502 STATE IDLE->RUNNING delivered_nl=0
+t_ns=3351794017522 CMD kind=2 -> ACCEPTED why=0 requested=20000 applied=20000
+t_ns=3352801647607 CMD kind=3 -> REJECTED why=11 requested=30000 applied=0
+t_ns=3352803754506 CMD kind=3 -> ACCEPTED why=0 requested=15000 applied=15000
+t_ns=3352806229276 CMD kind=3 -> ACCEPTED why=0 requested=20000 applied=20000
+t_ns=3354832062987 TIMER_REARM tick=2479 lateness_us=1001668 next_grid=2480
+t_ns=3354832078958 STATE RUNNING->ALARM delivered_nl=11333
+t_ns=3354832085430 DEADLINE_MISS tick=2479 lateness_us=1001668 work_us=30
+t_ns=3358853169693 STATE ALARM->RUNNING delivered_nl=11333
+t_ns=3358853169723 CMD kind=6 -> ACCEPTED why=0 requested=0 applied=20000
+
+# Final binaries re-check (after the reviewer fixes)
+result=ACCEPTED why=0 requested=1 applied=1
+result=ACCEPTED why=0 requested=20000 applied=20000
+--- M1: AI_CONFIRMED rate raise 30000 and lower 15000 (shell hl_ctl, source ai)
+result=REJECTED why=11 requested=30000 applied=0
+result=ACCEPTED why=0 requested=15000 applied=15000
+result=ACCEPTED why=0 requested=20000 applied=20000
+--- before the stall
+state=RUNNING rate_ulh=20000 delivered_nl=11163 pump_delivered_nl=11163 pressure_pa=18335 profile=1 alarms=0x0 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+ticks=1266 misses=0 skipped=0 dup=0 lateness_us min/mean/max=185/498/1801 clamp=0->0 (x0)
+pump delivered_nl=11192 cur_rate_ulh=20000 flags=0x0
+--- SIGSTOP control_loop pid 6836252 for 1 s (100 T)
+--- pump during the stall (expected rate 0, its own watchdog)
+pump delivered_nl=11331 cur_rate_ulh=0 flags=0x1
+--- 1 s after SIGCONT (expected ALARM, alarms 0x40, rate 0)
+state=ALARM rate_ulh=0 delivered_nl=11331 pump_delivered_nl=11331 pressure_pa=21515 profile=1 alarms=0x40 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+ticks=1369 misses=101 skipped=100 dup=0 lateness_us min/mean/max=185/1229/1006317 clamp=0->0 (x0)
+pump delivered_nl=11331 cur_rate_ulh=0 flags=0x0
+--- 4 s after SIGCONT (expected still ALARM, rate 0: no silent restart)
+state=ALARM rate_ulh=0 delivered_nl=11331 pump_delivered_nl=11331 pressure_pa=23535 profile=1 alarms=0x40 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+ticks=1670 misses=101 skipped=100 dup=0 lateness_us min/mean/max=185/1097/1006317 clamp=0->0 (x0)
+pump delivered_nl=11331 cur_rate_ulh=0 flags=0x0
+--- RESUME
+result=ACCEPTED why=0 requested=0 applied=20000
+state=RUNNING rate_ulh=20000 delivered_nl=16886 pump_delivered_nl=16886 pressure_pa=21415 profile=1 alarms=0x0 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+ticks=1771 misses=101 skipped=100 dup=0 lateness_us min/mean/max=185/1063/1006317 clamp=0->0 (x0)
+pump delivered_nl=16906 cur_rate_ulh=20000 flags=0x0
+result=ACCEPTED why=0 requested=0 applied=0
+--- control_loop log (state changes and commands)
+period_us: n=43720 min=1734 mean=10002 max=46764
+control_loop: pid 6836252 chid 1, T=10000 us, D=5000 us, cpu 1, FIFO 50, ClockPeriod 1000 us
+t_ns=4094699105509 CMD kind=5 -> ACCEPTED why=0 requested=0 applied=0
+t_ns=4094701271702 CMD kind=1 -> ACCEPTED why=0 requested=1 applied=1
+t_ns=4094703102015 STATE IDLE->RUNNING delivered_nl=0
+t_ns=4094703102035 CMD kind=2 -> ACCEPTED why=0 requested=20000 applied=20000
+t_ns=4095710097217 CMD kind=3 -> REJECTED why=11 requested=30000 applied=0
+t_ns=4095712333141 CMD kind=3 -> ACCEPTED why=0 requested=15000 applied=15000
+t_ns=4095714286328 CMD kind=3 -> ACCEPTED why=0 requested=20000 applied=20000
+t_ns=4097744241132 TIMER_REARM tick=1367 lateness_us=1006317 next_grid=1368
+t_ns=4097744256141 STATE RUNNING->ALARM delivered_nl=11331
+t_ns=4097744263535 DEADLINE_MISS tick=1367 lateness_us=1006317 work_us=28
+t_ns=4101763687579 STATE ALARM->RUNNING delivered_nl=11331
+t_ns=4101763687610 CMD kind=6 -> ACCEPTED why=0 requested=0 applied=20000
+
+NUL line: ['{"t":"hello","proto":1}', '{"t":"error","id":"","msg":"bad json"}']
+burn_ai no seconds: ['{"t":"chaos_result","id":"b0","action":"burn_ai","ok":true,"errno":0,"t_ns":0}']
+burn_ai_off: ['{"t":"chaos_result","id":"b1","action":"burn_ai_off","ok":true,"errno":0,"t_ns":0}']

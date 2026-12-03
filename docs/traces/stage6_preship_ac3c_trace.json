@@ -1,0 +1,162 @@
+{
+ "capture_s": 34.001,
+ "loop_tick_ready_to_running": {
+  "count": 10200,
+  "mean_us": 8.0,
+  "p99_us": 31.0,
+  "max_us": 105.9
+ },
+ "burn_window_s": 30.005,
+ "cpu1_share_whole_capture_pct": [
+  [
+   "ai_advisor:ai/burn-1",
+   43.14
+  ],
+  [
+   "ai_advisor:ai/burn-2",
+   43.04
+  ],
+  [
+   "control_loop:control_loop/idle",
+   11.48
+  ],
+  [
+   "procnto-smp-instr:clock_cpu_1",
+   1.45
+  ],
+  [
+   "control_loop:control_loop/tick",
+   0.38
+  ],
+  [
+   "sensor_mgr:sensor/pool",
+   0.13
+  ],
+  [
+   "io-sock:clock (1)",
+   0.09
+  ],
+  [
+   "pump_mgr:pump/pool",
+   0.09
+  ],
+  [
+   "io-sock:pf purge",
+   0.04
+  ],
+  [
+   "tracelogger:tid4",
+   0.03
+  ],
+  [
+   "ai_advisor:ai/pool",
+   0.03
+  ],
+  [
+   "devb-eide:fsys_resmgr",
+   0.02
+  ]
+ ],
+ "cpu1_share_burn_window_pct": [
+  [
+   "ai_advisor:ai/burn-1",
+   48.88
+  ],
+  [
+   "ai_advisor:ai/burn-2",
+   48.78
+  ],
+  [
+   "procnto-smp-instr:clock_cpu_1",
+   1.49
+  ],
+  [
+   "control_loop:control_loop/tick",
+   0.39
+  ],
+  [
+   "sensor_mgr:sensor/pool",
+   0.13
+  ],
+  [
+   "pump_mgr:pump/pool",
+   0.09
+  ],
+  [
+   "io-sock:clock (1)",
+   0.09
+  ],
+  [
+   "io-sock:pf purge",
+   0.04
+  ],
+  [
+   "tracelogger:tid4",
+   0.04
+  ],
+  [
+   "ai_advisor:ai/pool",
+   0.03
+  ],
+  [
+   "ai_advisor:ai/sampler",
+   0.01
+  ],
+  [
+   "devb-eide:async_io",
+   0.01
+  ]
+ ],
+ "holdline_thrunning_by_cpu": {
+  "control_loop:control_loop/idle": {
+   "1": 1210
+  },
+  "control_loop:control_loop/tick": {
+   "1": 10200
+  },
+  "sensor_mgr:sensor/pool": {
+   "1": 3557
+  },
+  "pump_mgr:pump/pool": {
+   "1": 3400
+  },
+  "control_loop:control_loop/log": {
+   "1": 191
+  },
+  "gateway:gateway": {
+   "0": 2030
+  },
+  "gateway:gateway/adv": {
+   "0": 342
+  },
+  "ai_advisor:ai/pool": {
+   "1": 167
+  },
+  "ai_advisor:ai/sampler": {
+   "1": 315
+  },
+  "ai_advisor:ai/burn-start": {
+   "1": 9
+  },
+  "ai_advisor:ai/burn-1": {
+   "1": 8889
+  },
+  "ai_advisor:ai/burn-2": {
+   "1": 8924
+  }
+ },
+ "holdline_threads_on_cpu0_unexpected": {},
+ "ticks_in_trace": 3387,
+ "tick_lateness_us": {
+  "min": 522,
+  "mean": 834,
+  "p99": 1247,
+  "max": 2495,
+  "over_5000": 0
+ },
+ "deadline_miss_events": 0,
+ "worst_misses": [],
+ "state_events": 0,
+ "cpu1_holders_while_loop_late_pct": [],
+ "late_time_total_ms": 0.0
+}

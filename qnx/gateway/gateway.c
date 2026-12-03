@@ -1,8 +1,9 @@
 /* gateway: the only process that talks to the outside (rt-design.md sections
  * 2, 3 and 7; protocol in docs/protocol.md). SCHED_RR 12 on CPU 0, off the
- * proof core. One thread, one select() loop:
+ * proof core. One select() loop, plus one thread that only reads /dev/advisor
+ * (so a stopped advisor never blocks the loop):
  *   - telemetry out at 20 Hz, from the seqlock shm (max 3 tries, else "busy"),
- *   - advisories out, read from /dev/advisor,
+ *   - advisories out, read from /dev/advisor by the second thread,
  *   - operator commands in -> HL_MSG_CMD to the loop channel,
  *   - a Confirm of an advisory becomes a command with source AI_CONFIRMED;
  *     it passes the same clamp in the loop (AC7).
@@ -28,6 +29,7 @@
 #include <sys/socket.h>
 
 #include "../hl_qnx.h"
+#include "../common/json.h"
 
 #define MAX_CLIENTS 4
 #define LINE_MAX_LEN 512
@@ -45,7 +47,6 @@ static client g_cl[MAX_CLIENTS];
 static const hl_shm *g_shm;
 static int g_coid = -1;
 static int32_t g_coid_pid, g_coid_chid;
-static int g_advfd = -1;
 static uint64_t g_adv_sent_id;   /* last advisory id sent */
 static int64_t g_adv_sent_epoch;
 static int64_t g_adv_confirmed_epoch;
@@ -56,108 +57,6 @@ static unsigned g_tel_n;
 static int64_t g_last_tick = -2;     /* tick_n of the last snapshot */
 static int64_t g_last_tick_ns;     /* when it last changed */
 #define STALE_NS (3 * TEL_PERIOD_NS)
-
-/* ---- tiny JSON helpers: one flat object, string and integer values ----
- * jfind() walks the object pair by pair, so a key is matched only in key
- * position (a value or another key that merely contains the text is skipped). */
-static const char *jfind(const char *line, const char *key)
-{
-    const char *p = line;
-    while (*p == ' ') {
-        p++;
-    }
-    if (*p != '{') {
-        return NULL;
-    }
-    p++;
-    for (;;) {
-        while (*p == ' ' || *p == ',') {
-            p++;
-        }
-        if (*p != '"') {
-            return NULL; /* end of object or garbage */
-        }
-        const char *k = ++p;
-        while (*p != '\0' && *p != '"') {
-            if (*p == '\\' && p[1] != '\0') {
-                p++;
-            }
-            p++;
-        }
-        if (*p != '"') {
-            return NULL;
-        }
-        const size_t klen = (size_t)(p - k);
-        p++;
-        while (*p == ' ') {
-            p++;
-        }
-        if (*p != ':') {
-            return NULL;
-        }
-        p++;
-        while (*p == ' ') {
-            p++;
-        }
-        if (klen == strlen(key) && strncmp(k, key, klen) == 0) {
-            return p;
-        }
-        if (*p == '"') { /* skip a string value */
-            p++;
-            while (*p != '\0' && *p != '"') {
-                if (*p == '\\' && p[1] != '\0') {
-                    p++;
-                }
-                p++;
-            }
-            if (*p == '"') {
-                p++;
-            }
-        } else {
-            while (*p != '\0' && *p != ',' && *p != '}') {
-                p++;
-            }
-        }
-    }
-}
-
-static bool jstr(const char *line, const char *key, char *out, size_t n)
-{
-    const char *p = jfind(line, key);
-    if (p == NULL || *p != '"') {
-        return false;
-    }
-    p++;
-    size_t i = 0;
-    while (*p != '\0' && *p != '"' && i + 1 < n) {
-        out[i++] = *p++;
-    }
-    out[i] = '\0';
-    return *p == '"';
-}
-
-/* A whole integer value (nothing but space, ',' or '}' after it). */
-static bool jint(const char *line, const char *key, long *v)
-{
-    const char *p = jfind(line, key);
-    if (p == NULL) {
-        return false;
-    }
-    char *end;
-    errno = 0;
-    long x = strtol(p, &end, 10);
-    if (end == p || errno != 0) {
-        return false;
-    }
-    while (*end == ' ') {
-        end++;
-    }
-    if (*end != ',' && *end != '}' && *end != '\0') {
-        return false;
-    }
-    *v = x;
-    return true;
-}
 
 /* A request id is echoed in every answer: only plain characters, so it cannot break the JSON. */
 static bool id_ok(const char *id)
@@ -272,14 +171,70 @@ static void send_telemetry(void)
     }
 }
 
-/* ---- advisories ---- */
+/* ---- advisories ----
+ * M4 (pre-ship review): a stopped or starved ai_advisor blocks every open()
+ * and read() of /dev/advisor. Only this thread talks to it, so the select
+ * loop (telemetry, operator commands) never waits on the advisor. It hands
+ * the newest advisory over under g_advq.mu; the main thread does the rest. */
+static struct {
+    pthread_mutex_t mu;
+    hl_advisory a;   /* newest advisory read */
+    bool have;       /* a was read since the main thread last took it */
+    unsigned opens;  /* +1 per (re)open of /dev/advisor */
+} g_advq = { PTHREAD_MUTEX_INITIALIZER, { 0 }, false, 0 };
+
+static void *advisor_thread(void *arg)
+{
+    (void)arg;
+    (void)pthread_setname_np(pthread_self(), "gateway/adv");
+    int fd = -1;
+    int64_t next = hl_now_ns();
+    for (;;) {
+        if (fd < 0) {
+            fd = open(HL_DEV_ADVISOR, O_RDONLY); /* fails while ai_advisor is not up */
+            if (fd >= 0) {
+                pthread_mutex_lock(&g_advq.mu);
+                g_advq.opens++;
+                g_advq.have = false;
+                pthread_mutex_unlock(&g_advq.mu);
+            }
+        }
+        if (fd >= 0) {
+            hl_advisory a;
+            hl_arm_timeout(hl_now_ns() + CTL_TIMEOUT_NS);
+            if (read(fd, &a, sizeof a) == (ssize_t)sizeof a) {
+                pthread_mutex_lock(&g_advq.mu);
+                g_advq.a = a;
+                g_advq.have = true;
+                pthread_mutex_unlock(&g_advq.mu);
+            } else {
+                close(fd);
+                fd = -1;
+            }
+        }
+        const int64_t now = hl_now_ns();
+        next += ADV_PERIOD_NS;
+        if (next < now) {
+            next = now + ADV_PERIOD_NS;
+        }
+        struct timespec ts = { (time_t)(next / 1000000000LL), (long)(next % 1000000000LL) };
+        (void)clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL);
+    }
+    return NULL;
+}
+
 static void poll_advisor(void)
 {
-    if (g_advfd < 0) {
-        g_advfd = open(HL_DEV_ADVISOR, O_RDONLY);
-        if (g_advfd < 0) {
-            return; /* ai_advisor not up (yet, or restarting) */
-        }
+    static unsigned seen_opens;
+    hl_advisory a;
+    pthread_mutex_lock(&g_advq.mu);
+    const unsigned opens = g_advq.opens;
+    const bool have = g_advq.have;
+    a = g_advq.a;
+    g_advq.have = false;
+    pthread_mutex_unlock(&g_advq.mu);
+    if (opens != seen_opens) {
+        seen_opens = opens;
         /* A (re)started advisor counts its ids from 1 again: forget what we sent
          * and what was confirmed. The epoch below also keeps old and new apart. */
         g_adv_sent_id = 0;
@@ -287,12 +242,7 @@ static void poll_advisor(void)
         g_adv_sent_epoch = 0;
         memset(&g_adv, 0, sizeof g_adv);
     }
-    hl_advisory a;
-    hl_arm_timeout(hl_now_ns() + CTL_TIMEOUT_NS);
-    ssize_t r = read(g_advfd, &a, sizeof a);
-    if (r != (ssize_t)sizeof a) {
-        close(g_advfd);
-        g_advfd = -1;
+    if (!have) {
         return;
     }
     g_adv = a;
@@ -334,6 +284,14 @@ static int send_to_loop(hl_cmd_kind kind, hl_source src, int32_t value, hl_resul
         g_coid = -1;
     }
     if (g_coid == -1) {
+        /* H2: the pid comes from a shared memory object; connect only if it
+         * really is control_loop, never to whatever process it names. */
+        static const char *const loop_exe[] = { "control_loop", NULL };
+        if (!hl_caller_is((pid_t)pid, loop_exe)) {
+            printf("gateway: refused to connect: pid %d in the shm is not control_loop\n", (int)pid);
+            fflush(stdout);
+            return EPERM;
+        }
         g_coid = ConnectAttach(0, pid, chid, _NTO_SIDE_CHANNEL, 0);
         if (g_coid == -1) {
             return errno;
@@ -469,16 +427,28 @@ static void do_chaos(client *c, const char *reqid, const char *action, int secon
 #endif
 
 /* ---- one input line ---- */
+/* Exactly one complete flat object per line (protocol.md); anything else
+ * changes nothing. The id is not echoed from a broken line. */
+static void send_bad_json(client *c)
+{
+    const char *e = "{\"t\":\"error\",\"id\":\"\",\"msg\":\"bad json\"}\n";
+    send_line(c, e, strlen(e));
+}
+
 static void handle_line(client *c, const char *line)
 {
     char op[16] = "", reqid[24] = "";
-    (void)jstr(line, "id", reqid, sizeof reqid);
+    if (!hl_json_line_ok(line)) {
+        send_bad_json(c);
+        return;
+    }
+    (void)hl_json_str(line, "id", reqid, sizeof reqid);
     if (!id_ok(reqid)) {
         const char *e = "{\"t\":\"error\",\"id\":\"\",\"msg\":\"bad request id\"}\n";
         send_line(c, e, strlen(e));
         return;
     }
-    if (!jstr(line, "op", op, sizeof op)) {
+    if (!hl_json_str(line, "op", op, sizeof op)) {
         char b[96];
         snprintf(b, sizeof b, "{\"t\":\"error\",\"id\":\"%s\",\"msg\":\"missing op\"}\n", reqid);
         send_line(c, b, strlen(b));
@@ -489,11 +459,11 @@ static void handle_line(client *c, const char *line)
         long value = 0;
         hl_cmd_kind kind;
         bool need;
-        (void)jstr(line, "source", ss, sizeof ss);
-        const bool have_value = jint(line, "value", &value);
+        (void)hl_json_str(line, "source", ss, sizeof ss);
+        const bool have_value = hl_json_int(line, "value", &value);
         hl_source src = strcmp(ss, "dashboard") == 0 ? HL_SRC_DASHBOARD : HL_SRC_OPERATOR;
         /* A client cannot claim AI_CONFIRMED: only a Confirm makes that source. */
-        if (!jstr(line, "kind", ks, sizeof ks) || !parse_kind(ks, &kind, &need) || (need && !have_value) ||
+        if (!hl_json_str(line, "kind", ks, sizeof ks) || !parse_kind(ks, &kind, &need) || (need && !have_value) ||
             value < 0 || value > INT32_MAX) {
             /* a missing, non-numeric or out-of-range value is an error, never a 0 */
             char b[96];
@@ -509,25 +479,33 @@ static void handle_line(client *c, const char *line)
         hl_result r;
         char b[128];
         long ep = 0;
-        const bool have_ep = jint(line, "epoch", &ep);
-        if (!jint(line, "advisory", &id) || (uint64_t)id != g_adv.id || g_adv.id == 0 || !g_adv.active ||
+        const bool have_ep = hl_json_int(line, "epoch", &ep);
+        if (!hl_json_int(line, "advisory", &id) || (uint64_t)id != g_adv.id || g_adv.id == 0 || !g_adv.active ||
             (have_ep && (int64_t)ep != g_adv.epoch_ns)) {
             snprintf(b, sizeof b, "{\"t\":\"error\",\"id\":\"%s\",\"msg\":\"no such active advisory\"}\n", reqid);
             send_line(c, b, strlen(b));
         } else if (g_adv_confirmed == g_adv.id && g_adv_confirmed_epoch == g_adv.epoch_ns) {
             snprintf(b, sizeof b, "{\"t\":\"error\",\"id\":\"%s\",\"msg\":\"advisory already confirmed\"}\n", reqid);
             send_line(c, b, strlen(b));
+        } else if (g_adv.rec_cmd != HL_CMD_STOP) {
+            /* M1: the advisor may only recommend STOP; anything else is not
+             * forwarded (the loop also refuses an AI rate raise, C11). */
+            snprintf(b, sizeof b, "{\"t\":\"error\",\"id\":\"%s\",\"msg\":\"advisory command not allowed\"}\n", reqid);
+            send_line(c, b, strlen(b));
+            printf("gateway: refused confirm of advisory %" PRIu64 ": rec_cmd %d is not STOP\n", g_adv.id,
+                   (int)g_adv.rec_cmd);
+            fflush(stdout);
         } else {
             g_adv_confirmed = g_adv.id; /* one Confirm per advisory */
             g_adv_confirmed_epoch = g_adv.epoch_ns;
-            int e = send_to_loop((hl_cmd_kind)g_adv.rec_cmd, HL_SRC_AI_CONFIRMED, g_adv.rec_value, &r);
+            int e = send_to_loop(HL_CMD_STOP, HL_SRC_AI_CONFIRMED, 0, &r);
             reply_cmd(c, reqid, e, &r);
             g_adv_sent_active = -1; /* resend the advisory with confirmed=true */
         }
     } else if (strcmp(op, "dismiss") == 0) {
         long id = 0;
         long dep = 0;
-        if (jint(line, "advisory", &id) && (uint64_t)id == g_adv.id && (!jint(line, "epoch", &dep) || (int64_t)dep == g_adv.epoch_ns)) {
+        if (hl_json_int(line, "advisory", &id) && (uint64_t)id == g_adv.id && (!hl_json_int(line, "epoch", &dep) || (int64_t)dep == g_adv.epoch_ns)) {
             g_adv_confirmed = g_adv.id; /* dismissed: no command is ever made from it */
             g_adv_confirmed_epoch = g_adv.epoch_ns;
         }
@@ -535,9 +513,10 @@ static void handle_line(client *c, const char *line)
 #ifdef HOLDLINE_CHAOS
         char act[24] = "";
         long secs = 0;
-        (void)jstr(line, "action", act, sizeof act);
-        (void)jint(line, "seconds", &secs);
-        do_chaos(c, reqid, act, secs < 0 || secs > 300 ? 0 : (int)secs);
+        (void)hl_json_str(line, "action", act, sizeof act);
+        (void)hl_json_int(line, "seconds", &secs);
+        /* M3: burns run at most 30 s (ai_advisor refuses more); 0 = action default */
+        do_chaos(c, reqid, act, secs < 0 ? 0 : secs > 30 ? 30 : (int)secs);
 #else
         char b[96];
         snprintf(b, sizeof b, "{\"t\":\"error\",\"id\":\"%s\",\"msg\":\"chaos disabled in this build\"}\n", reqid);
@@ -565,7 +544,11 @@ static void client_read(client *c)
             break;
         }
         *nl = '\0';
-        handle_line(c, c->buf);
+        if (memchr(c->buf, '\0', (size_t)(nl - c->buf)) != NULL) {
+            send_bad_json(c); /* a NUL would hide the rest of the line from the check */
+        } else {
+            handle_line(c, c->buf);
+        }
         if (c->fd < 0) {
             return;
         }
@@ -617,6 +600,13 @@ int main(int argc, char **argv)
     }
     for (int i = 0; i < MAX_CLIENTS; i++) {
         g_cl[i].fd = -1;
+    }
+    /* Inherits CPU 0 and SCHED_RR 12 from this thread. */
+    pthread_t adv_tid;
+    rc = pthread_create(&adv_tid, NULL, advisor_thread, NULL);
+    if (rc != EOK) {
+        fprintf(stderr, "gateway: pthread_create: %s\n", strerror(rc));
+        return 1;
     }
     int ls = socket(AF_INET, SOCK_STREAM, 0);
     if (ls == -1) {

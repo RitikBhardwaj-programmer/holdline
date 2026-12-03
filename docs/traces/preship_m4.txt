@@ -1,0 +1,23 @@
+# Pre-ship M4 (2026-12-03): SIGSTOP ai_advisor 6 s, operator commands through the gateway
+## before the fix (one gateway thread)
+STOP ai_advisor 3985435 at 09:17:23
+CONT at 09:17:29
+[  0.000s] {"t":"hello","proto":1}
+[  4.011s] sent {"op":"cmd","id":"m4stop","kind":"stop"}
+[  5.011s] sent {"op":"cmd","id":"m4prof","kind":"profile","value":1}
+[  8.062s] {"t":"result","id":"m4stop","ok":true,"result":"ACCEPTED","why":0,"requested":0,"applied":0} latency 4050.7 ms
+[  8.106s] {"t":"result","id":"m4prof","ok":true,"result":"ACCEPTED","why":0,"requested":1,"applied":1} latency 3094.9 ms
+telemetry lines: 122 longest gaps (s, at): [(6.003, 2.1), (0.056, 11.41), (0.055, 0.45)]
+## after the fix (gateway/adv thread)
+STOP ai_advisor 5464091 at 09:18:39
+CONT at 09:18:45
+[  0.000s] {"t":"hello","proto":1}
+[  4.002s] sent {"op":"cmd","id":"m4stop","kind":"stop"}
+[  4.003s] {"t":"result","id":"m4stop","ok":true,"result":"ACCEPTED","why":0,"requested":0,"applied":0} latency 0.9 ms
+[  5.009s] sent {"op":"cmd","id":"m4prof","kind":"profile","value":1}
+[  5.010s] {"t":"result","id":"m4prof","ok":true,"result":"ACCEPTED","why":0,"requested":1,"applied":1} latency 1.1 ms
+[  6.007s] sent {"op":"cmd","id":"m4start","kind":"start","value":20000}
+[  6.008s] {"t":"result","id":"m4start","ok":true,"result":"ACCEPTED","why":0,"requested":20000,"applied":20000} latency 1.0 ms
+[  7.007s] sent {"op":"cmd","id":"m4stop2","kind":"stop"}
+[  7.009s] {"t":"result","id":"m4stop2","ok":true,"result":"ACCEPTED","why":0,"requested":0,"applied":0} latency 1.1 ms
+telemetry lines: 240 longest gaps (s, at): [(0.078, 6.98), (0.076, 5.98), (0.076, 4.98)]

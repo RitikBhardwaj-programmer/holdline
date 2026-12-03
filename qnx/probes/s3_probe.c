@@ -440,7 +440,7 @@ static int mode_lowrate(int rate, int secs)
     while (hl_now_ns() < end) {
         memset(&io, 0, sizeof io);
         io.rate_ulh = rate;
-        io.expire_ns = hl_now_ns() + 60000000000LL;
+        io.expire_ns = hl_now_ns() + 50000000LL; /* within the pump's 100 ms limit (L2) */
         io.cap_nl = -1;
         int64_t before = hl_now_ns();
         int rc = devctl(fd, HL_DCMD_PUMP_SET, &io, sizeof io, NULL);

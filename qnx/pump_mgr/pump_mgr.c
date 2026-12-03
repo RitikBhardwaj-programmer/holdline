@@ -114,8 +114,16 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
             return EINVAL;
         }
         const int64_t now = hl_now_ns();
+        /* L2: a command lives at most HL_PUMP_MAX_TTL_NS, so no writer can set
+         * a far-future expiry that outlives a dead loop. */
+        if (io.expire_ns > now + HL_PUMP_MAX_TTL_NS) {
+            return EINVAL;
+        }
         pthread_mutex_lock(&P.mu);
         advance(now);
+        /* H1: an expiry or cap of the old command is reported in this reply
+         * before the new command clears the flags. */
+        const uint32_t old_flags = P.flags;
         P.rate_ulh = io.rate_ulh;
         P.expire_ns = io.expire_ns;
         P.cap_left_nl = io.cap_nl;
@@ -125,6 +133,7 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
         }
         advance(now); /* an already-expired or zero-cap command drops to 0 at once */
         fill_status(&io);
+        io.flags |= old_flags;
         pthread_mutex_unlock(&P.mu);
     } else if (dcmd == HL_DCMD_PUMP_GET) {
         if (msg->i.nbytes < (int32_t)sizeof io) {

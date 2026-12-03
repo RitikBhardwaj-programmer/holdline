@@ -90,4 +90,5 @@ test("request builders make the protocol's lines, never a source the client may 
 test("alarm bits get names", () => {
   assert.deepEqual(alarmNames(0x5), ["sensor", "occlusion"]);
   assert.deepEqual(alarmNames(0), []);
+  assert.deepEqual(alarmNames(0x40), ["loop stall"]); // HL_ALARM_STALL (state.h)
 });

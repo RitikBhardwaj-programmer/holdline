@@ -240,6 +240,7 @@ export const WHY: Record<number, string> = {
 export const ERRNO: Record<number, string> = { 2: "ENOENT", 3: "ESRCH", 9: "EBADF", 260: "ETIMEDOUT" }; // QNX values
 export const ALARM_BITS: [number, string][] = [
   [0x1, "sensor"], [0x2, "pump"], [0x4, "occlusion"], [0x8, "degraded timeout"], [0x10, "sensor flapping"], [0x20, "clock"],
+  [0x40, "loop stall"],
 ];
 export function alarmNames(mask: number): string[] {
   return ALARM_BITS.filter(([b]) => (mask & b) !== 0).map(([, n]) => n);

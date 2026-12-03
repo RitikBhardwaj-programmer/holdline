@@ -9,6 +9,7 @@
 #include "../common/clamp.h"
 #include "../common/druglib.h"
 #include "../common/jitter.h"
+#include "../common/json.h"
 #include "../common/state.h"
 
 static int g_checks;
@@ -91,6 +92,15 @@ static hl_tick_out tick(hl_sm *sm, bool sensor_ok, int32_t pressure, bool pump_o
 static hl_tick_out good_tick(hl_sm *sm)
 {
     return tick(sm, true, 10000, true);
+}
+
+/* Good ticks every T up to time t. Time jumps while the pump flows are loop
+ * stalls (HL_ALARM_STALL), so tests that only need time to pass tick through it. */
+static void good_ticks_until(hl_sm *sm, int64_t t)
+{
+    while (g_now < t) {
+        good_tick(sm);
+    }
 }
 
 /* RUNNING at `rate` after one good tick. */
@@ -238,14 +248,26 @@ static void test_start_rules(void)
 
 static void test_sources(void)
 {
-    /* C11: a confirmed AI advisory may only STOP or SET_RATE. */
+    /* C11: a confirmed AI advisory may only lower risk: STOP, or SET_RATE
+     * to a value not above the current rate. */
     hl_sm sm;
     running(&sm, drug(false), 30000);
     CHECK_EQ(do_cmd_src(&sm, HL_CMD_BOLUS, 100, HL_SRC_AI_CONFIRMED).why, HL_WHY_SOURCE);
     CHECK(!sm.bolus_active);
     hl_result r = do_cmd_src(&sm, HL_CMD_SET_RATE, 999999, HL_SRC_AI_CONFIRMED);
-    CHECK_EQ(r.kind, HL_RES_CLAMPED);                     /* same clamp for all */
-    CHECK_EQ(r.applied, 100000);
+    CHECK_EQ(r.kind, HL_RES_REJECTED);                    /* an AI raise is refused */
+    CHECK_EQ(r.why, HL_WHY_SOURCE);
+    CHECK_EQ(sm.basal_ulh, 30000);
+    CHECK_EQ(do_cmd_src(&sm, HL_CMD_SET_RATE, 30001, HL_SRC_AI_CONFIRMED).why, HL_WHY_SOURCE);
+    CHECK_EQ(sm.basal_ulh, 30000);
+    r = do_cmd_src(&sm, HL_CMD_SET_RATE, 30000, HL_SRC_AI_CONFIRMED);   /* equal: no raise */
+    CHECK_EQ(r.kind, HL_RES_ACCEPTED);
+    r = do_cmd_src(&sm, HL_CMD_SET_RATE, 20000, HL_SRC_AI_CONFIRMED);   /* lower: allowed */
+    CHECK_EQ(r.kind, HL_RES_ACCEPTED);
+    CHECK_EQ(sm.basal_ulh, 20000);
+    r = do_cmd_src(&sm, HL_CMD_SET_RATE, 500, HL_SRC_AI_CONFIRMED);     /* same clamp for all */
+    CHECK_EQ(r.why, HL_WHY_BELOW_MIN);
+    CHECK_EQ(sm.basal_ulh, 20000);
     CHECK_EQ(do_cmd_src(&sm, HL_CMD_STOP, 0, HL_SRC_AI_CONFIRMED).kind, HL_RES_ACCEPTED);
     CHECK_EQ(sm.state, HL_ST_IDLE);
     CHECK_EQ(do_cmd_src(&sm, HL_CMD_SET_PROFILE, 1, HL_SRC_AI_CONFIRMED).why, HL_WHY_SOURCE);
@@ -324,8 +346,11 @@ static void test_stall_basal(void)
     good_tick(&sm);
     int64_t start = sm.delivered_nl;
     g_now += SEC(10);
-    good_tick(&sm);
+    hl_tick_out o = good_tick(&sm);
     CHECK_EQ(sm.delivered_nl - start, 100000LL * HL_CMD_TTL_PERIODS * T_NS / NS_PER_NL_HOUR);
+    CHECK_EQ(o.to, HL_ST_ALARM);                          /* the pump stopped: say so */
+    CHECK(sm.alarms & HL_ALARM_STALL);
+    CHECK_EQ(o.rate_ulh, 0);
 
     /* 3 h gap at a high rate: still capped, no overflow. */
     hl_profile big = drug(false);
@@ -335,8 +360,77 @@ static void test_stall_basal(void)
     good_tick(&sm);
     start = sm.delivered_nl;
     g_now += SEC(3 * 3600);
-    good_tick(&sm);
+    o = good_tick(&sm);
     CHECK_EQ(sm.delivered_nl - start, 900000LL * HL_CMD_TTL_PERIODS * T_NS / NS_PER_NL_HOUR);
+    CHECK_EQ(o.to, HL_ST_ALARM);
+    CHECK(sm.alarms & HL_ALARM_STALL);
+}
+
+static void test_stall_alarm_needs_resume(void)
+{
+    /* H1 (pre-ship review): a stall longer than the command expiry stops the
+     * pump on its watchdog. The next tick must raise ALARM with STALL, never
+     * restart basal silently, and only an operator RESUME clears it. For both
+     * drug kinds (D2 applies to every stall). */
+    for (int sof = 0; sof <= 1; sof++) {
+        hl_sm sm;
+        running(&sm, drug(sof == 1), 30000);
+        good_tick(&sm);
+        CHECK_EQ(good_tick(&sm).rate_ulh, 30000);
+        g_now += HL_CMD_TTL_PERIODS * T_NS;               /* gap 3T > expiry 2T */
+        hl_tick_out o = good_tick(&sm);
+        CHECK(o.state_changed);
+        CHECK_EQ(o.from, HL_ST_RUNNING);
+        CHECK_EQ(o.to, HL_ST_ALARM);
+        CHECK(sm.alarms & HL_ALARM_STALL);
+        CHECK_EQ(o.rate_ulh, 0);
+        for (int i = 0; i < 100; i++) {                   /* 1 s of good ticks */
+            o = good_tick(&sm);
+            CHECK_EQ(o.rate_ulh, 0);                      /* no silent restart */
+            CHECK_EQ(sm.state, HL_ST_ALARM);
+        }
+        CHECK_EQ(do_cmd_src(&sm, HL_CMD_RESUME, 0, HL_SRC_AI_CONFIRMED).why, HL_WHY_SOURCE);
+        CHECK_EQ(do_cmd(&sm, HL_CMD_RESUME, 0).kind, HL_RES_ACCEPTED);
+        CHECK_EQ(sm.state, HL_ST_RUNNING);
+        CHECK_EQ(sm.alarms, 0);
+        CHECK_EQ(good_tick(&sm).rate_ulh, 30000);
+    }
+
+    /* A gap of exactly the expiry (one skipped tick) is not a stall alarm.
+     * pump_mgr may already have stopped at that instant (it expires at
+     * now >= expire_ns, judged when the SET lands); that short stop is a
+     * documented limit (rt-design 12d). */
+    hl_sm sm;
+    running(&sm, drug(false), 30000);
+    good_tick(&sm);
+    g_now += T_NS;                                        /* gap 2T */
+    hl_tick_out o = good_tick(&sm);
+    CHECK_EQ(o.to, HL_ST_RUNNING);
+    CHECK(!(sm.alarms & HL_ALARM_STALL));
+
+    /* A stall in DEGRADED_SAFE with a held basal rate also alarms. */
+    running(&sm, drug(false), 30000);
+    good_tick(&sm);
+    tick(&sm, false, 0, true);
+    CHECK_EQ(sm.state, HL_ST_DEGRADED_SAFE);
+    g_now += SEC(1);
+    o = tick(&sm, false, 0, true);
+    CHECK_EQ(o.to, HL_ST_ALARM);
+    CHECK(sm.alarms & HL_ALARM_STALL);
+
+    /* No flow, no stall alarm: IDLE, or a stop-on-fault drug held at 0. */
+    hl_sm_init(&sm, T_NS);
+    g_now = 0;
+    good_tick(&sm);
+    g_now += SEC(5);
+    CHECK(!good_tick(&sm).state_changed);
+    CHECK_EQ(sm.alarms, 0);
+    running(&sm, drug(true), 30000);
+    good_tick(&sm);
+    tick(&sm, false, 0, true);                            /* DEGRADED, rate 0 */
+    g_now += SEC(1);
+    tick(&sm, false, 0, true);
+    CHECK(!(sm.alarms & HL_ALARM_STALL));
 }
 
 static void test_stall_bolus(void)
@@ -351,14 +445,19 @@ static void test_stall_bolus(void)
     int64_t before = sm.delivered_nl;
     CHECK_EQ(o.cap_nl, 1000);
     g_now += SEC(2);
-    good_tick(&sm);
+    o = good_tick(&sm);
     CHECK(sm.bolus_given_nl <= 1000);
     CHECK(sm.bolus_given_nl >= 999);                      /* it was delivered */
     CHECK(sm.delivered_nl - before >= 999);
     CHECK(sm.delivered_nl - before <= 1000);              /* no basal during cap */
     CHECK(!sm.bolus_active);
+    CHECK_EQ(o.to, HL_ST_ALARM);                          /* H1: the stall is reported */
+    CHECK(sm.alarms & HL_ALARM_STALL);
+    CHECK_EQ(o.rate_ulh, 0);
 
-    /* 5 mL bolus with a 2 s stall near its end */
+    /* 5 mL bolus with a 2 s stall near its end. Since the H1 fix the stall
+     * ends the bolus with ALARM STALL (it never continues by itself); the
+     * cap still bounds the volume, and nothing flows after the stall. */
     running(&sm, drug(false), 20000);
     good_tick(&sm);
     do_cmd(&sm, HL_CMD_BOLUS, 5000);
@@ -366,13 +465,20 @@ static void test_stall_bolus(void)
         good_tick(&sm);
     }
     CHECK(sm.bolus_active);
+    const int64_t given_before = sm.bolus_given_nl;
     g_now += SEC(2);
-    for (int i = 0; i < 300 && sm.bolus_active; i++) {
-        good_tick(&sm);
-    }
+    o = good_tick(&sm);
+    CHECK_EQ(o.to, HL_ST_ALARM);
+    CHECK(sm.alarms & HL_ALARM_STALL);
     CHECK(!sm.bolus_active);
+    /* only the 2 T before the pump expiry flowed: 500 mL/h * 20 ms = 2778 nL */
+    CHECK(sm.bolus_given_nl - given_before <= 500000LL * HL_CMD_TTL_PERIODS * T_NS / NS_PER_NL_HOUR + 1);
     CHECK(sm.bolus_given_nl <= 5000LL * 1000);
-    CHECK(sm.bolus_given_nl >= 5000LL * 1000 - 1000);     /* within 1 uL */
+    const int64_t after_stall = sm.delivered_nl;
+    for (int i = 0; i < 300; i++) {
+        CHECK_EQ(good_tick(&sm).rate_ulh, 0);
+    }
+    CHECK_EQ(sm.delivered_nl, after_stall);
 }
 
 static void test_bolus_exact(void)
@@ -465,7 +571,7 @@ static void test_bolus_lockout(void)
     do_cmd(&sm, HL_CMD_STOP, 0);
     do_cmd(&sm, HL_CMD_SET_PROFILE, 1);
     do_cmd(&sm, HL_CMD_START, 5000);
-    g_now += SEC(61);
+    good_ticks_until(&sm, g_now + SEC(61));
     good_tick(&sm);
     CHECK_EQ(do_cmd(&sm, HL_CMD_BOLUS, 100).kind, HL_RES_ACCEPTED);
 }
@@ -559,7 +665,7 @@ static void test_sensor_flapping(void)
     int64_t base = g_now;
     int64_t at_ms[] = { 0, 9800, 9900, 10100, 10200 };
     for (int k = 0; k < 5; k++) {
-        g_now = base + MS(at_ms[k]);
+        good_ticks_until(&sm, base + MS(at_ms[k]));
         tick(&sm, false, 0, true);
         if (k < 4) {
             CHECK_EQ(sm.state, HL_ST_DEGRADED_SAFE);
@@ -577,7 +683,7 @@ static void test_sensor_flapping(void)
     running(&sm, drug(false), 30000);
     base = g_now;
     for (int k = 0; k < 8; k++) {
-        g_now = base + SEC(4) * k;
+        good_ticks_until(&sm, base + SEC(4) * k);
         tick(&sm, false, 0, true);
         CHECK_EQ(sm.state, HL_ST_DEGRADED_SAFE);
         good_tick(&sm);
@@ -779,7 +885,11 @@ static void test_random_safety(void)
             if (c < 3) {
                 do_cmd_src(&sm, HL_CMD_START, (int32_t)rnd(300000) - 1000, src);
             } else if (c < 6) {
+                const int32_t basal_before = sm.basal_ulh;
                 do_cmd_src(&sm, HL_CMD_SET_RATE, (int32_t)rnd(300000) - 1000, src);
+                if (src == HL_SRC_AI_CONFIRMED) {
+                    CHECK(sm.basal_ulh <= basal_before);  /* C11: the AI never raises */
+                }
             } else if (c < 9) {
                 hl_result r = do_cmd_src(&sm, HL_CMD_BOLUS, (int32_t)rnd(20000) - 100, src);
                 if (r.kind != HL_RES_REJECTED) {
@@ -809,10 +919,19 @@ static void test_random_safety(void)
             int64_t prev_expire = sm.out_expire_ns;
             int64_t prev_tick = sm.last_tick_ns;
             int64_t before = sm.delivered_nl;
+            const hl_state state_before = sm.state;
 
             hl_tick_in in = { g_now, sensor, pressure, pump };
             hl_tick_out o;
             hl_sm_tick(&sm, &in, &o);
+
+            /* H1: a stall past the expiry of a flowing command always alarms */
+            if (i > 0 && prev_rate > 0 && g_now > prev_expire &&
+                (state_before == HL_ST_RUNNING || state_before == HL_ST_DEGRADED_SAFE)) {
+                CHECK_EQ(sm.state, HL_ST_ALARM);
+                CHECK(sm.alarms & HL_ALARM_STALL);
+                CHECK_EQ(o.rate_ulh, 0);
+            }
 
             int64_t delta = sm.delivered_nl - before;
             CHECK(delta >= 0);
@@ -852,6 +971,55 @@ static void test_random_safety(void)
         CHECK(bolus_sum_nl <= bolus_allow_nl);
         CHECK(sm.delivered_nl <= basal_bound_nl + bolus_allow_nl);
     }
+}
+
+/* ---------------- gateway request lines (protocol.md) ---------------- */
+
+static void test_json_line(void)
+{
+    /* Codex pre-ship Low: one complete flat object per line, nothing else. */
+    CHECK(hl_json_line_ok("{\"op\":\"cmd\",\"id\":\"c1\",\"kind\":\"start\",\"value\":1000}"));
+    CHECK(hl_json_line_ok("{\"op\": \"confirm\", \"id\": \"c-adv\", \"advisory\": 7, \"epoch\": null}"));
+    CHECK(hl_json_line_ok("  {\"op\":\"cmd\",\"value\":-5}  \r"));
+    CHECK(hl_json_line_ok("{\"a\":\"x\\\"y\\\\\",\"b\":true,\"c\":false}"));
+    CHECK(hl_json_line_ok("{}"));
+
+    CHECK(!hl_json_line_ok("{\"op\":\"cmd\",\"id\":\"x\",\"kind\":\"start\",\"value\":1000")); /* no '}' */
+    CHECK(!hl_json_line_ok("{\"op\":\"cmd\",\"id\":\"x\""));
+    CHECK(!hl_json_line_ok("{\"op\":\"cmd\"} {\"op\":\"cmd\"}"));   /* two objects */
+    CHECK(!hl_json_line_ok("{\"op\":\"cmd\"}x"));                  /* trailing bytes */
+    CHECK(!hl_json_line_ok("{\"op\":\"cmd\",}"));                  /* trailing comma */
+    CHECK(!hl_json_line_ok("{\"op\" \"cmd\"}"));                   /* no colon */
+    CHECK(!hl_json_line_ok("{\"op\":\"cmd\" \"id\":\"x\"}"));      /* no comma */
+    CHECK(!hl_json_line_ok("{\"v\":{\"a\":1}}"));                  /* nested object */
+    CHECK(!hl_json_line_ok("{\"v\":[1]}"));                        /* array */
+    CHECK(!hl_json_line_ok("{\"v\":1.5}"));                        /* not an integer */
+    CHECK(!hl_json_line_ok("{\"v\":+1}"));
+    CHECK(!hl_json_line_ok("{\"v\":-true}"));                      /* '-' needs a digit */
+    CHECK(!hl_json_line_ok("{\"v\":-}"));
+    CHECK(!hl_json_line_ok("{\"v\":\"a\\q\"}"));                   /* bad escape */
+    CHECK(!hl_json_line_ok("{\"v\":\"a\tb\"}"));                   /* raw control byte */
+    CHECK(!hl_json_line_ok("{\"v\":\"open"));
+    CHECK(!hl_json_line_ok("{op:1}"));
+    CHECK(!hl_json_line_ok("[]"));
+    CHECK(!hl_json_line_ok(""));
+
+    long v = 0;
+    char str[16];
+    CHECK(hl_json_int("{\"op\":\"cmd\",\"value\":1000}", "value", &v));
+    CHECK_EQ(v, 1000);
+    CHECK(hl_json_int("{\"value\" : 42 , \"op\":\"cmd\"}", "value", &v));
+    CHECK_EQ(v, 42);
+    v = 7;
+    CHECK(!hl_json_int("{\"op\":\"cmd\",\"value\":1000", "value", &v));   /* unterminated */
+    CHECK_EQ(v, 7);
+    CHECK(!hl_json_int("{\"value\":12abc}", "value", &v));
+    CHECK(!hl_json_int("{\"value\":\"12\"}", "value", &v));
+    CHECK(!hl_json_int("{\"id\":\"value\"}", "value", &v));              /* key position only */
+    CHECK(hl_json_str("{\"op\":\"cmd\",\"kind\":\"stop\"}", "kind", str, sizeof str));
+    CHECK(strcmp(str, "stop") == 0);
+    CHECK(!hl_json_str("{\"kind\":\"averyveryverylongvalue\"}", "kind", str, sizeof str)); /* does not fit */
+    CHECK(!hl_json_str("{\"kind\":5}", "kind", str, sizeof str));
 }
 
 /* ---------------- jitter (rt-design 4, 10) ---------------- */
@@ -1033,6 +1201,7 @@ int main(void)
     test_dose_accounting_exact();
     test_stall_basal();
     test_stall_bolus();
+    test_stall_alarm_needs_resume();
     test_bolus_exact();
     test_bolus_partial_last_tick();
     test_bolus_lockout();
@@ -1047,6 +1216,7 @@ int main(void)
     test_stop_from_any_state();
     test_clock_backwards();
     test_random_safety();
+    test_json_line();
     test_jitter_init();
     test_jitter_perfect();
     test_jitter_early_wake();

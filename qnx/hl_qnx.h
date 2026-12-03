@@ -6,6 +6,7 @@
 
 #include <devctl.h>
 #include <stdio.h>
+#include <string.h>
 #include <errno.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -116,6 +117,36 @@ static inline int hl_pin_inherit(unsigned cpu)
     return ThreadCtl(_NTO_TCTL_RUNMASK_GET_AND_SET_INHERIT, buf);
 }
 
+/* Chaos hooks answer only the processes that are meant to call them. The
+ * secpol policy limits who can connect, but not which devctl they send, so
+ * the handler also checks the caller's executable (/proc/<pid>/exefile)
+ * against a NULL-terminated list of base names. Fails closed. The gateway
+ * uses it too, to check the pid it reads from the shm (H2). */
+static inline bool hl_caller_is(pid_t pid, const char *const *allowed)
+{
+    char path[48];
+    char buf[160];
+    snprintf(path, sizeof path, "/proc/%d/exefile", (int)pid);
+    int fd = open(path, O_RDONLY);
+    if (fd == -1) {
+        return false;
+    }
+    ssize_t n = read(fd, buf, sizeof buf - 1);
+    close(fd);
+    if (n <= 0) {
+        return false;
+    }
+    buf[n] = '\0';
+    const char *base = strrchr(buf, '/');
+    base = base != NULL ? base + 1 : buf;
+    for (; *allowed != NULL; allowed++) {
+        if (strcmp(base, *allowed) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* ---- /dev/sensor ---- */
 typedef struct {
     uint64_t seq;        /* grows by 1 per read */
@@ -139,6 +170,9 @@ typedef struct {
 
 #define HL_PUMP_F_EXPIRED 0x1u
 #define HL_PUMP_F_CAPPED 0x2u
+/* pump_mgr refuses a SET whose expire_ns is later than now + this (L2). The
+ * loop sends 2 periods, so the period must stay at or below half of it. */
+#define HL_PUMP_MAX_TTL_NS 100000000LL
 
 #define HL_DCMD_PUMP_SET __DIOTF(_DCMD_MISC, 0x40, hl_pump_io)
 #define HL_DCMD_PUMP_GET __DIOF(_DCMD_MISC, 0x41, hl_pump_io)

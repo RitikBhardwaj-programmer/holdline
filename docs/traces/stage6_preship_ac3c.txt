@@ -1,0 +1,213 @@
+# Stage 6 run preship_ac3c, action burn_ai, 2026-12-03T09:29:05Z, host on AC
+ 7634972 control_loop -i -T -c 1 -o /data/holdline/log/control_loop.log 
+result=ACCEPTED why=0 requested=20000 applied=20000
+--- before
+state=RUNNING rate_ulh=20000 delivered_nl=11109 pump_delivered_nl=231440 pressure_pa=21765 profile=1 alarms=0x0 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+ticks=500 misses=0 skipped=0 dup=0 lateness_us min/mean/max=527/827/1353 clamp=0->0 (x0)
+--- after
+state=RUNNING rate_ulh=20000 delivered_nl=207555 pump_delivered_nl=427886 pressure_pa=18565 profile=1 alarms=0x0 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+ticks=4036 misses=0 skipped=0 dup=0 lateness_us min/mean/max=522/833/2495 clamp=0->0 (x0)
+pump delivered_nl=427910 cur_rate_ulh=20000 flags=0x0
+result=ACCEPTED why=0 requested=0 applied=0
+ai_advisor: burn on, 2 of 2 threads, SCHED_RR 10, 30 s
+ai_advisor: burn off
+--- gateway (what the dashboard path saw)
+[  0.04s] {"t": "chaos_result", "id": "s6-burn", "action": "burn_ai", "ok": true, "errno": 0, "t_ns": 0, "host_s": 0.043}
+gateway telemetry lines: 661 in 33.0 s; longest gap 0.057 s
+--- loop counters over the run (hl_ctl, before -> after)
+window ticks=3536 misses=0 lateness mean_us=834 (from counters) max_us since loop start=2495
+--- trace summary (scripts/stage6_trace.py)
+{
+ "capture_s": 34.001,
+ "loop_tick_ready_to_running": {
+  "count": 10200,
+  "mean_us": 8.0,
+  "p99_us": 31.0,
+  "max_us": 105.9
+ },
+ "burn_window_s": 30.005,
+ "cpu1_share_whole_capture_pct": [
+  [
+   "ai_advisor:ai/burn-1",
+   43.14
+  ],
+  [
+   "ai_advisor:ai/burn-2",
+   43.04
+  ],
+  [
+   "control_loop:control_loop/idle",
+   11.48
+  ],
+  [
+   "procnto-smp-instr:clock_cpu_1",
+   1.45
+  ],
+  [
+   "control_loop:control_loop/tick",
+   0.38
+  ],
+  [
+   "sensor_mgr:sensor/pool",
+   0.13
+  ],
+  [
+   "io-sock:clock (1)",
+   0.09
+  ],
+  [
+   "pump_mgr:pump/pool",
+   0.09
+  ],
+  [
+   "io-sock:pf purge",
+   0.04
+  ],
+  [
+   "tracelogger:tid4",
+   0.03
+  ],
+  [
+   "ai_advisor:ai/pool",
+   0.03
+  ],
+  [
+   "devb-eide:fsys_resmgr",
+   0.02
+  ]
+ ],
+ "cpu1_share_burn_window_pct": [
+  [
+   "ai_advisor:ai/burn-1",
+   48.88
+  ],
+  [
+   "ai_advisor:ai/burn-2",
+   48.78
+  ],
+  [
+   "procnto-smp-instr:clock_cpu_1",
+   1.49
+  ],
+  [
+   "control_loop:control_loop/tick",
+   0.39
+  ],
+  [
+   "sensor_mgr:sensor/pool",
+   0.13
+  ],
+  [
+   "pump_mgr:pump/pool",
+   0.09
+  ],
+  [
+   "io-sock:clock (1)",
+   0.09
+  ],
+  [
+   "io-sock:pf purge",
+   0.04
+  ],
+  [
+   "tracelogger:tid4",
+   0.04
+  ],
+  [
+   "ai_advisor:ai/pool",
+   0.03
+  ],
+  [
+   "ai_advisor:ai/sampler",
+   0.01
+  ],
+  [
+   "devb-eide:async_io",
+   0.01
+  ]
+ ],
+ "holdline_thrunning_by_cpu": {
+  "control_loop:control_loop/idle": {
+   "1": 1210
+  },
+  "control_loop:control_loop/tick": {
+   "1": 10200
+  },
+  "sensor_mgr:sensor/pool": {
+   "1": 3557
+  },
+  "pump_mgr:pump/pool": {
+   "1": 3400
+  },
+  "control_loop:control_loop/log": {
+   "1": 191
+  },
+  "gateway:gateway": {
+   "0": 2030
+  },
+  "gateway:gateway/adv": {
+   "0": 342
+  },
+  "ai_advisor:ai/pool": {
+   "1": 167
+  },
+  "ai_advisor:ai/sampler": {
+   "1": 315
+  },
+  "ai_advisor:ai/burn-start": {
+   "1": 9
+  },
+  "ai_advisor:ai/burn-1": {
+   "1": 8889
+  },
+  "ai_advisor:ai/burn-2": {
+   "1": 8924
+  }
+ },
+ "holdline_threads_on_cpu0_unexpected": {},
+ "ticks_in_trace": 3387,
+ "tick_lateness_us": {
+  "min": 522,
+  "mean": 834,
+  "p99": 1247,
+  "max": 2495,
+  "over_5000": 0
+ },
+ "deadline_miss_events": 0,
+ "worst_misses": [],
+ "state_events": 0,
+ "cpu1_holders_while_loop_late_pct": [],
+ "late_time_total_ms": 0.0
+}
+--- trace header and the thread-name records of the HoldLine processes
+ -- HEADER FILE INFORMATION -- 
+            TRACE_DATE:: Thu Dec  3 09:29:10 2026
+       TRACE_VER_MAJOR:: 2
+       TRACE_VER_MINOR:: 01
+   TRACE_LITTLE_ENDIAN:: TRUE
+        TRACE_ENCODING:: 16 byte events
+       TRACE_BOOT_DATE:: Thu Dec  3 08:19:33 2026
+  TRACE_CYCLES_PER_SEC:: 1996194000
+         TRACE_CPU_NUM:: 2
+         TRACE_SYSNAME:: QNX
+        TRACE_NODENAME:: holdline
+     TRACE_SYS_RELEASE:: 8.0.0
+     TRACE_SYS_VERSION:: 2026/10/30-09:10:05EDT
+         TRACE_MACHINE:: x86pc
+  TRACE_KERNEL_VERSION:: 2.8.0
+     TRACE_SYSPAGE_LEN:: 2328
+       TRACE_FILE_NAME:: /data/holdline/log/stage6_preship_ac3c.kev
+TRACE_TRACELOGGER_ARGS:: tracelogger -n 0 -s 34 -k 32 -b 256 -F 1 -F 2 -f /data/holdline/log/stage6_preship_ac3c.kev
+ -- KERNEL EVENTS -- 
+      1                       name:ai/burn-1
+      1                       name:ai/burn-2
+      1                       name:ai/burn-start
+      3                       name:ai/pool
+      1                       name:ai/sampler
+      1                       name:control_loop/idle
+      1                       name:control_loop/log
+      1                       name:control_loop/tick
+      1                       name:gateway
+      1                       name:gateway/adv
+      3                       name:pump/pool
+      3                       name:sensor/pool

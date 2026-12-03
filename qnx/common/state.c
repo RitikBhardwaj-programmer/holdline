@@ -130,6 +130,9 @@ void hl_sm_tick(hl_sm *sm, const hl_tick_in *in, hl_tick_out *out)
 {
     hl_state from = sm->state;
     int64_t now = in->now_ns;
+    /* The loop stalled past the expiry of a flowing command: the pump stopped
+     * on its own watchdog. Never restart it silently on the next tick. */
+    const bool stalled = sm->have_tick && sm->out_rate_ulh > 0 && now > sm->out_expire_ns;
 
     if (sm->have_tick && now < sm->last_tick_ns) {
         /* Never move time backwards: that would count volume twice. */
@@ -149,7 +152,10 @@ void hl_sm_tick(hl_sm *sm, const hl_tick_in *in, hl_tick_out *out)
     }
 
     if (sm->state == HL_ST_RUNNING || sm->state == HL_ST_DEGRADED_SAFE) {
-        if (!in->pump_ok) {
+        if (stalled) {
+            /* Leaving it needs an operator RESUME, as for D2. */
+            enter_alarm(sm, HL_ALARM_STALL);
+        } else if (!in->pump_ok) {
             enter_alarm(sm, HL_ALARM_PUMP);
         } else if (in->sensor_ok && in->pressure_pa >= HL_OCCLUSION_PA) {
             enter_alarm(sm, HL_ALARM_OCCLUSION);
@@ -223,15 +229,16 @@ hl_result hl_sm_load_profile(hl_sm *sm, const hl_profile *p)
     return result(HL_RES_ACCEPTED, HL_WHY_NONE, p->id, p->id);
 }
 
-/* C11: a confirmed AI advisory may only lower risk (stop or change rate). */
-static bool source_allowed(hl_source src, hl_cmd_kind kind)
+/* C11: a confirmed AI advisory may only lower risk: STOP, or SET_RATE to a
+ * value not above the current basal rate. */
+static bool source_allowed(const hl_sm *sm, hl_source src, hl_cmd_kind kind, int32_t value)
 {
     switch (src) {
     case HL_SRC_OPERATOR:
     case HL_SRC_DASHBOARD:
         return true;
     case HL_SRC_AI_CONFIRMED:
-        return kind == HL_CMD_STOP || kind == HL_CMD_SET_RATE;
+        return kind == HL_CMD_STOP || (kind == HL_CMD_SET_RATE && value <= sm->basal_ulh);
     }
     return false;
 }
@@ -241,7 +248,7 @@ hl_result hl_sm_command(hl_sm *sm, const hl_cmd *cmd)
     if (cmd == NULL) {
         return result(HL_RES_REJECTED, HL_WHY_BAD_COMMAND, 0, 0);
     }
-    if (!source_allowed(cmd->source, cmd->kind)) {
+    if (!source_allowed(sm, cmd->source, cmd->kind, cmd->value)) {
         return result(HL_RES_REJECTED, HL_WHY_SOURCE, cmd->value, 0);
     }
     hl_result r;

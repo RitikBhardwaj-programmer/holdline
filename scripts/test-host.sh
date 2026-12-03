@@ -18,7 +18,8 @@ ${CC:-gcc} -std=c17 -Wall -Wextra -Werror -Wconversion -Wno-sign-conversion \
     "$root/qnx/common/clamp.c" \
     "$root/qnx/common/druglib.c" \
     "$root/qnx/common/state.c" \
-    "$root/qnx/common/jitter.c" 2>&1 || {
+    "$root/qnx/common/jitter.c" \
+    "$root/qnx/common/json.c" 2>&1 || {
     echo "build failed" >&2
     exit 1
 }

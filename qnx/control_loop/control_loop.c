@@ -382,7 +382,7 @@ int main(int argc, char **argv)
             return 2;
         }
     }
-    if (seconds < 0 || period_us <= 0 || g_prio < 1 || g_prio > 63 || cpu >= 32) {
+    if (seconds < 0 || period_us <= 0 || period_us > HL_PUMP_MAX_TTL_NS / (HL_CMD_TTL_PERIODS * 1000) || g_prio < 1 || g_prio > 63 || cpu >= 32) {
         fprintf(stderr, "control_loop: bad arguments\n");
         return 2;
     }
