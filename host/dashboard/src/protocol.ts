@@ -26,6 +26,8 @@ export interface Telemetry {
   tick?: number;
   ticks?: number;
   misses?: number;
+  /** Ticks that found a flowing pump command expired (pump watchdog stop); state.h HL_STALL_LATCH_NS. */
+  stalls?: number;
   skipped?: number;
   dup?: number;
   late_us?: Stats;
@@ -128,7 +130,7 @@ export function parseLine(line: string): Message | null {
       if (st === undefined || !STATES.includes(st)) return null;
       out.state = st as LoopState;
       for (const k of ["rate_ulh", "delivered_nl", "pump_delivered_nl", "pressure_pa", "profile", "alarms",
-        "bolus_left_nl", "tick", "ticks", "misses", "skipped", "dup", "last_late_us"] as const) {
+        "bolus_left_nl", "tick", "ticks", "misses", "stalls", "skipped", "dup", "last_late_us"] as const) {
         const n = num(v[k]);
         if (n !== undefined) out[k] = n;
       }

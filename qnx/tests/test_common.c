@@ -368,17 +368,38 @@ static void test_stall_basal(void)
 
 static void test_stall_alarm_needs_resume(void)
 {
-    /* H1 (pre-ship review): a stall longer than the command expiry stops the
-     * pump on its watchdog. The next tick must raise ALARM with STALL, never
-     * restart basal silently, and only an operator RESUME clears it. For both
-     * drug kinds (D2 applies to every stall). */
-    for (int sof = 0; sof <= 1; sof++) {
+    /* H1 (pre-ship review, rule decided 2026-12-03): a stall longer than the
+     * command expiry stops the pump on its watchdog. A stop_on_fault drug
+     * latches ALARM STALL at once; any other drug only for a tick gap above
+     * HL_STALL_LATCH_NS (100 ms). Every such stall is counted. Only an
+     * operator RESUME clears the alarm. "A 20 ms stall" below = the wake comes
+     * 20 ms late: tick gap 3T = 30 ms, 10 ms past the 2T expiry. */
+    struct { bool sof; int64_t extra_ns; bool latches; } cases[] = {
+        { true, 2 * T_NS, true },                         /* stop_on_fault, 20 ms stall */
+        { false, 2 * T_NS, false },                       /* basal, 20 ms stall */
+        { false, MS(150), true },                         /* basal, 150 ms stall */
+        { false, HL_STALL_LATCH_NS - T_NS, false },       /* basal, gap exactly 100 ms */
+        { false, HL_STALL_LATCH_NS - T_NS + 1, true },    /* basal, gap 100 ms + 1 ns */
+    };
+    for (size_t k = 0; k < sizeof cases / sizeof cases[0]; k++) {
         hl_sm sm;
-        running(&sm, drug(sof == 1), 30000);
+        running(&sm, drug(cases[k].sof), 30000);
         good_tick(&sm);
         CHECK_EQ(good_tick(&sm).rate_ulh, 30000);
-        g_now += HL_CMD_TTL_PERIODS * T_NS;               /* gap 3T > expiry 2T */
+        CHECK_EQ(sm.stall_count, 0);
+        g_now += cases[k].extra_ns;                       /* gap = T + extra */
         hl_tick_out o = good_tick(&sm);
+        CHECK_EQ(sm.stall_count, 1);                      /* every stall is visible */
+        if (!cases[k].latches) {
+            /* the pump's watchdog stopped it; the loop restarts it, counted */
+            CHECK(!o.state_changed);
+            CHECK_EQ(sm.state, HL_ST_RUNNING);
+            CHECK(!(sm.alarms & HL_ALARM_STALL));
+            CHECK_EQ(o.rate_ulh, 30000);
+            CHECK_EQ(good_tick(&sm).rate_ulh, 30000);
+            CHECK_EQ(sm.stall_count, 1);                  /* no stall, no count */
+            continue;
+        }
         CHECK(o.state_changed);
         CHECK_EQ(o.from, HL_ST_RUNNING);
         CHECK_EQ(o.to, HL_ST_ALARM);
@@ -394,6 +415,7 @@ static void test_stall_alarm_needs_resume(void)
         CHECK_EQ(sm.state, HL_ST_RUNNING);
         CHECK_EQ(sm.alarms, 0);
         CHECK_EQ(good_tick(&sm).rate_ulh, 30000);
+        CHECK_EQ(sm.stall_count, 1);                      /* STOP/RESUME keep the count */
     }
 
     /* A gap of exactly the expiry (one skipped tick) is not a stall alarm.
@@ -407,6 +429,7 @@ static void test_stall_alarm_needs_resume(void)
     hl_tick_out o = good_tick(&sm);
     CHECK_EQ(o.to, HL_ST_RUNNING);
     CHECK(!(sm.alarms & HL_ALARM_STALL));
+    CHECK_EQ(sm.stall_count, 0);
 
     /* A stall in DEGRADED_SAFE with a held basal rate also alarms. */
     running(&sm, drug(false), 30000);
@@ -863,6 +886,7 @@ static uint32_t rnd(uint32_t n)
 
 static void test_random_safety(void)
 {
+    int short_stalls = 0;
     for (int run = 0; run < 200; run++) {
         hl_profile p = drug(run % 2 == 0);
         p.bolus_lockout_s = (int32_t)(run % 3) * 5;
@@ -920,17 +944,25 @@ static void test_random_safety(void)
             int64_t prev_tick = sm.last_tick_ns;
             int64_t before = sm.delivered_nl;
             const hl_state state_before = sm.state;
+            const uint32_t stalls_before = sm.stall_count;
 
             hl_tick_in in = { g_now, sensor, pressure, pump };
             hl_tick_out o;
             hl_sm_tick(&sm, &in, &o);
 
-            /* H1: a stall past the expiry of a flowing command always alarms */
-            if (i > 0 && prev_rate > 0 && g_now > prev_expire &&
-                (state_before == HL_ST_RUNNING || state_before == HL_ST_DEGRADED_SAFE)) {
+            /* H1: a stall past the expiry of a flowing command is always
+             * counted; it latches ALARM STALL for a stop_on_fault drug, or
+             * for a tick gap above HL_STALL_LATCH_NS. */
+            const bool stalled = i > 0 && prev_rate > 0 && g_now > prev_expire;
+            CHECK_EQ(sm.stall_count - stalls_before, stalled ? 1 : 0);
+            if (stalled && (state_before == HL_ST_RUNNING || state_before == HL_ST_DEGRADED_SAFE) &&
+                (p.stop_on_fault || g_now - prev_tick > HL_STALL_LATCH_NS)) {
                 CHECK_EQ(sm.state, HL_ST_ALARM);
                 CHECK(sm.alarms & HL_ALARM_STALL);
                 CHECK_EQ(o.rate_ulh, 0);
+            }
+            if (stalled && !p.stop_on_fault && g_now - prev_tick <= HL_STALL_LATCH_NS) {
+                short_stalls++;                           /* allowed to restart */
             }
 
             int64_t delta = sm.delivered_nl - before;
@@ -971,6 +1003,7 @@ static void test_random_safety(void)
         CHECK(bolus_sum_nl <= bolus_allow_nl);
         CHECK(sm.delivered_nl <= basal_bound_nl + bolus_allow_nl);
     }
+    CHECK(short_stalls > 0); /* the random stalls also hit the short, non-latching case */
 }
 
 /* ---------------- gateway request lines (protocol.md) ---------------- */

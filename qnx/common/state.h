@@ -11,6 +11,10 @@
 #define HL_FLAP_MAX 3                         /* DEGRADED entries per sliding window */
 #define HL_OCCLUSION_PA 80000                 /* synthetic limit */
 #define HL_CMD_TTL_PERIODS 2                  /* pump command lifetime */
+/* A stall past the pump expiry latches ALARM STALL for a stop_on_fault drug
+ * at once; for any other drug only if the tick gap is longer than this, so
+ * one VM wake delay does not stop a basal infusion (rt-design 12d). */
+#define HL_STALL_LATCH_NS 100000000LL         /* 100 ms */
 
 typedef enum {
     HL_ST_IDLE = 0,
@@ -84,6 +88,7 @@ typedef struct {
     int64_t flap_times[HL_FLAP_MAX];   /* last DEGRADED entry times */
     uint32_t alarms;
     uint32_t clock_backsteps;
+    uint32_t stall_count;     /* ticks that found a flowing command expired (latched or not) */
 } hl_sm;
 
 /* false if period_ns <= 0 */

@@ -141,7 +141,7 @@ static void send_telemetry(void)
         "{\"t\":\"telemetry\",\"busy\":false,\"stale\":%s,\"state\":\"%s\",\"rate_ulh\":%d,\"delivered_nl\":%" PRId64
         ",\"pump_delivered_nl\":%" PRId64 ",\"pressure_pa\":%d,\"profile\":%d,\"alarms\":%u,"
         "\"sensor_ok\":%u,\"pump_ok\":%u,\"bolus_active\":%u,\"bolus_left_nl\":%" PRId64 ",\"tick\":%" PRId64
-        ",\"ticks\":%" PRIu64 ",\"misses\":%" PRIu64 ",\"skipped\":%" PRIu64 ",\"dup\":%" PRIu64
+        ",\"ticks\":%" PRIu64 ",\"misses\":%" PRIu64 ",\"stalls\":%u,\"skipped\":%" PRIu64 ",\"dup\":%" PRIu64
         ",\"late_us\":{\"min\":%" PRId64 ",\"mean\":%" PRId64 ",\"max\":%" PRId64 "},\"period_us\":{\"min\":%" PRId64
         ",\"mean\":%" PRId64 ",\"max\":%" PRId64 "},\"last_late_us\":%" PRId64
         ",\"clamp\":{\"req\":%d,\"applied\":%d,\"count\":%u}"
@@ -149,7 +149,7 @@ static void send_telemetry(void)
         ",\"sensor_fail_count\":%u,\"sensor_fail_t_ns\":%" PRId64 ",\"sensor_errno\":%d},\"t_ns\":%" PRId64,
         stale ? "true" : "false", hl_state_name((hl_state)t.state), t.rate_ulh, t.delivered_nl, t.pump_delivered_nl, t.pressure_pa,
         t.profile_id, t.alarms, t.last_sensor_ok, t.last_pump_ok, t.bolus_active, t.bolus_left_nl, t.tick_n,
-        t.ticks, t.misses, t.skipped, t.dup_pulses, t.late.min / 1000, hl_stat_mean(&t.late) / 1000,
+        t.ticks, t.misses, t.stall_count, t.skipped, t.dup_pulses, t.late.min / 1000, hl_stat_mean(&t.late) / 1000,
         t.late.max / 1000, t.period.min / 1000, hl_stat_mean(&t.period) / 1000, t.period.max / 1000,
         t.last_lateness_ns / 1000, t.clamp_req, t.clamp_applied, t.clamp_count,
         t.degraded_count, t.degraded_t_ns, t.running_t_ns, t.sensor_fail_count, t.sensor_fail_t_ns,

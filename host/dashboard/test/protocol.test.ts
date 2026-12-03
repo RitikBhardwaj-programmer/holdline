@@ -13,6 +13,10 @@ test("parses a full telemetry line, 0/1 flags become booleans", () => {
   assert.equal(m.sensor_ok, true);
   assert.equal(m.bolus_active, false);
   assert.equal(m.delivered_nl, 780738);
+  assert.equal(m.stalls, undefined); // older gateway: field absent
+  const s = parseLine(TEL.replace('"misses":5050,', '"misses":5050,"stalls":3,'));
+  assert.ok(s && s.t === "telemetry");
+  assert.equal(s.stalls, 3);
   assert.deepEqual(m.late_us, { min: 869, mean: 2755, max: 41713494 });
   assert.deepEqual(m.clamp, { req: 0, applied: 0, count: 0 });
   assert.deepEqual(m.period_hist, [1143, 219, 321]);

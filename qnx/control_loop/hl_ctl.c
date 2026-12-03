@@ -61,9 +61,9 @@ static int status_main(void)
            t.pressure_pa, t.profile_id, t.alarms, t.last_sensor_ok, t.last_pump_ok, t.bolus_active,
            t.bolus_left_nl);
     printf("ticks=%" PRIu64 " misses=%" PRIu64 " skipped=%" PRIu64 " dup=%" PRIu64
-           " lateness_us min/mean/max=%" PRId64 "/%" PRId64 "/%" PRId64 " clamp=%d->%d (x%u)\n",
+           " lateness_us min/mean/max=%" PRId64 "/%" PRId64 "/%" PRId64 " clamp=%d->%d (x%u) stalls=%u\n",
            t.ticks, t.misses, t.skipped, t.dup_pulses, t.late.min / 1000, hl_stat_mean(&t.late) / 1000,
-           t.late.max / 1000, t.clamp_req, t.clamp_applied, t.clamp_count);
+           t.late.max / 1000, t.clamp_req, t.clamp_applied, t.clamp_count, t.stall_count);
     return 0;
 }
 

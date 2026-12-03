@@ -262,6 +262,7 @@ typedef struct {
     int32_t clamp_req;      /* last clamp: requested */
     int32_t clamp_applied;  /* last clamp: applied */
     uint32_t clamp_count;
+    uint32_t stall_count;   /* ticks that found a flowing pump command expired (state.h) */
     /* Latched fault events (Stage 5). A SYN-A kill-to-RUNNING episode lasts about 40 ms, so
      * a 50 ms telemetry poll can miss the state; these fields keep it. The counters only grow
      * while this control_loop lives (a loop restart starts them at 0 again). Times are

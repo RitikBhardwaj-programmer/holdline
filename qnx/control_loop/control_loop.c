@@ -217,6 +217,7 @@ static void publish(const hl_tick_out *out, int64_t pump_delivered, int64_t late
     d.clamp_req = clamp[0];
     d.clamp_applied = clamp[1];
     d.clamp_count = clamp_count;
+    d.stall_count = g_sm.stall_count;
     d.degraded_count = g_fault.degraded_count;
     d.sensor_fail_count = g_fault.sensor_fail_count;
     d.last_sensor_errno = g_fault.last_sensor_errno;

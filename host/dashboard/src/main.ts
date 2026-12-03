@@ -194,7 +194,7 @@ function render() {
     text("misses", `${w.misses}`);
     mv.classList.toggle("bad", w.misses > 0);
     mv.classList.toggle("good", w.misses === 0);
-    text("missesall", `in ${w.ticks} ticks in window · ${t.misses ?? 0} of ${t.ticks ?? 0} since loop start`);
+    text("missesall", `in ${w.ticks} ticks in window · ${t.misses ?? 0} of ${t.ticks ?? 0} since loop start · ${t.stalls ?? 0} pump-expiry stalls`);
     text("latemax", `last ${us(t.last_late_us)}`);
     text("latestats", `min ${us(t.late_us?.min)} · mean ${us(t.late_us?.mean)} · max ${us(t.late_us?.max)} (since loop start)`);
     text("permean", us(t.period_us?.mean));

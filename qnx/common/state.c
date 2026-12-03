@@ -131,8 +131,14 @@ void hl_sm_tick(hl_sm *sm, const hl_tick_in *in, hl_tick_out *out)
     hl_state from = sm->state;
     int64_t now = in->now_ns;
     /* The loop stalled past the expiry of a flowing command: the pump stopped
-     * on its own watchdog. Never restart it silently on the next tick. */
+     * on its own watchdog. A stop_on_fault drug never restarts by itself; any
+     * other drug latches only for a gap above HL_STALL_LATCH_NS. Every such
+     * stall is counted, so a short one stays visible in telemetry. */
     const bool stalled = sm->have_tick && sm->out_rate_ulh > 0 && now > sm->out_expire_ns;
+    const bool latch = stalled && (sm->profile.stop_on_fault || now - sm->last_tick_ns > HL_STALL_LATCH_NS);
+    if (stalled) {
+        sm->stall_count++;
+    }
 
     if (sm->have_tick && now < sm->last_tick_ns) {
         /* Never move time backwards: that would count volume twice. */
@@ -152,7 +158,7 @@ void hl_sm_tick(hl_sm *sm, const hl_tick_in *in, hl_tick_out *out)
     }
 
     if (sm->state == HL_ST_RUNNING || sm->state == HL_ST_DEGRADED_SAFE) {
-        if (stalled) {
+        if (latch) {
             /* Leaving it needs an operator RESUME, as for D2. */
             enter_alarm(sm, HL_ALARM_STALL);
         } else if (!in->pump_ok) {

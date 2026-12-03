@@ -1,0 +1,89 @@
+# H1 rule check on the VM (2026-12-03, rule "100 ms for basal"). Run: ssh root@VM 'ksh -s' < script. The script:
+#   # Runs ON THE VM (ksh). H1 rule check (2026-12-03 decision): a 1 s SIGSTOP of
+#   # control_loop latches ALARM 0x40 for SYN-A (basal) and SYN-B (stop_on_fault).
+#   # Then a short SIGSTOP (about 50 ms) during SYN-A: no latch, stalls counter +1.
+#   B=/data/holdline/bin
+#   L=/data/holdline/log
+#   p=$(pidin -p control_loop -f a | tail -1 | tr -d ' ')
+#   for prof in 1 2; do
+#       case $prof in 1) rate=20000;; 2) rate=10000;; esac
+#       echo "=== profile $prof (1 = SYN-A basal, 2 = SYN-B stop_on_fault), 1 s SIGSTOP"
+#       $B/hl_ctl stop >/dev/null
+#       $B/hl_ctl profile $prof >/dev/null
+#       $B/hl_ctl start $rate
+#       sleep 1
+#       $B/hl_ctl status
+#       kill -STOP $p
+#       sleep 1
+#       $B/hl_ctl pump
+#       kill -CONT $p
+#       sleep 2
+#       echo "--- 2 s after SIGCONT (expected ALARM alarms=0x40 rate 0)"
+#       $B/hl_ctl status
+#       $B/hl_ctl pump
+#       $B/hl_ctl resume
+#       sleep 1
+#       $B/hl_ctl status | head -1
+#       $B/hl_ctl stop >/dev/null
+#   done
+#   echo "=== SYN-A, short SIGSTOP (sleep 0.05), 5 tries"
+#   $B/hl_ctl profile 1 >/dev/null
+#   $B/hl_ctl start 20000
+#   sleep 1
+#   $B/hl_ctl status
+#   for i in 1 2 3 4 5; do
+#       kill -STOP $p
+#       sleep 0.05
+#       kill -CONT $p
+#       sleep 1
+#   done
+#   echo "--- after (expected RUNNING, alarms 0x0, stalls grew)"
+#   $B/hl_ctl status
+#   $B/hl_ctl stop >/dev/null
+#   echo "--- control_loop log"
+#   grep -E "STATE|MISS" $L/control_loop.log | tail -14
+# Output:
+=== profile 1 (1 = SYN-A basal, 2 = SYN-B stop_on_fault), 1 s SIGSTOP
+result=ACCEPTED why=0 requested=20000 applied=20000
+state=RUNNING rate_ulh=20000 delivered_nl=5553 pump_delivered_nl=5553 pressure_pa=17435 profile=1 alarms=0x0 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+ticks=1648 misses=0 skipped=0 dup=0 lateness_us min/mean/max=206/505/1429 clamp=0->0 (x0) stalls=0
+pump delivered_nl=5664 cur_rate_ulh=0 flags=0x1
+--- 2 s after SIGCONT (expected ALARM alarms=0x40 rate 0)
+state=ALARM rate_ulh=0 delivered_nl=5665 pump_delivered_nl=5664 pressure_pa=17465 profile=1 alarms=0x40 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+ticks=1850 misses=101 skipped=100 dup=0 lateness_us min/mean/max=203/1048/1007360 clamp=0->0 (x0) stalls=1
+pump delivered_nl=5664 cur_rate_ulh=0 flags=0x0
+result=ACCEPTED why=0 requested=0 applied=20000
+state=RUNNING rate_ulh=20000 delivered_nl=11218 pump_delivered_nl=11217 pressure_pa=17585 profile=1 alarms=0x0 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+=== profile 2 (1 = SYN-A basal, 2 = SYN-B stop_on_fault), 1 s SIGSTOP
+result=ACCEPTED why=0 requested=10000 applied=10000
+state=RUNNING rate_ulh=10000 delivered_nl=14051 pump_delivered_nl=14049 pressure_pa=22685 profile=2 alarms=0x0 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+ticks=2053 misses=101 skipped=100 dup=0 lateness_us min/mean/max=203/992/1007360 clamp=0->0 (x0) stalls=1
+pump delivered_nl=14104 cur_rate_ulh=0 flags=0x1
+--- 2 s after SIGCONT (expected ALARM alarms=0x40 rate 0)
+state=ALARM rate_ulh=0 delivered_nl=14106 pump_delivered_nl=14104 pressure_pa=17735 profile=2 alarms=0x40 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+ticks=2254 misses=201 skipped=200 dup=0 lateness_us min/mean/max=203/1392/1007360 clamp=0->0 (x0) stalls=2
+pump delivered_nl=14104 cur_rate_ulh=0 flags=0x0
+result=ACCEPTED why=0 requested=0 applied=10000
+state=RUNNING rate_ulh=10000 delivered_nl=16884 pump_delivered_nl=16881 pressure_pa=22835 profile=2 alarms=0x0 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+=== SYN-A, short SIGSTOP (sleep 0.05), 5 tries
+result=ACCEPTED why=0 requested=20000 applied=20000
+state=RUNNING rate_ulh=20000 delivered_nl=22467 pump_delivered_nl=22464 pressure_pa=22115 profile=1 alarms=0x0 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+ticks=2457 misses=201 skipped=200 dup=0 lateness_us min/mean/max=203/1318/1007360 clamp=0->0 (x0) stalls=2
+--- after (expected RUNNING, alarms 0x0, stalls grew)
+state=RUNNING rate_ulh=20000 delivered_nl=50831 pump_delivered_nl=50826 pressure_pa=15615 profile=1 alarms=0x0 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+ticks=2966 misses=228 skipped=221 dup=0 lateness_us min/mean/max=203/1262/1007360 clamp=0->0 (x0) stalls=7
+--- control_loop log
+t_ns=4504808733592 STATE RUNNING->IDLE delivered_nl=11218
+t_ns=4504815183466 STATE IDLE->RUNNING delivered_nl=11274
+t_ns=4506833273802 STATE RUNNING->ALARM delivered_nl=14106
+t_ns=4506833280975 DEADLINE_MISS tick=2253 lateness_us=1003338 work_us=37
+t_ns=4508844789336 STATE ALARM->RUNNING delivered_nl=14106
+t_ns=4509854045440 STATE RUNNING->IDLE delivered_nl=16884
+t_ns=4509858021176 STATE IDLE->RUNNING delivered_nl=16884
+t_ns=4510919133668 DEADLINE_MISS tick=2661 lateness_us=49186 work_us=43
+t_ns=4511977130230 DEADLINE_MISS tick=2767 lateness_us=47183 work_us=42
+t_ns=4512717184250 DEADLINE_MISS tick=2841 lateness_us=7229 work_us=50
+t_ns=4513036408226 DEADLINE_MISS tick=2873 lateness_us=46465 work_us=38
+t_ns=4514097958267 DEADLINE_MISS tick=2979 lateness_us=58010 work_us=43
+t_ns=4515156419889 DEADLINE_MISS tick=3085 lateness_us=46473 work_us=42
+t_ns=4516164184800 STATE RUNNING->IDLE delivered_nl=50831

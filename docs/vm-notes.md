@@ -277,3 +277,19 @@ Fixes of the pre-ship reviews (`.handoff/2026-12-03-preship-*-review.txt`); deci
 Final binaries (after the reviewer fixes: RR burn default, NUL check, `-t` bound): `cksum` on the VM matches `build/qnx/stage3`, all six components `STARTED`; the H1 sequence above repeated with the same result (ALARM 0x40, no restart, RESUME to `RUNNING`), and M1 again `why=11`. AC2 was not re-run on the final binaries (the state machine did not change after it).
 
 Not verified: the dashboard's new alarm name "loop stall" (bit 0x40) was checked only by its unit test, not in the browser against the live VM.
+
+### H1 rule "100 ms for basal" (2026-12-03, second commit)
+Owner decision after AC3 run b (rt-design 12d): a drug that is not `stop_on_fault` latches ALARM `STALL` only for a tick gap above `HL_STALL_LATCH_NS` = 100 ms; a `stop_on_fault` drug latches on any stall past the expiry. Every stall is counted: `stall_count` in the telemetry shm, `stalls` in the gateway JSON, `stalls=` in `hl_ctl status`, and on the dashboard next to the miss counts. Same image, IP .131, host on AC. Raw: `docs/traces/preship_h1_rule.txt`, `preship_ac2_rule.txt`, `stage6_preship_ac3d*`.
+
+| Check | Result |
+|---|---|
+| Build and tests | `qcc -Werror` clean with CHAOS=1 and CHAOS=0; host tests 10 027 495 checks, 0 failed (the random test now checks the stall count on every tick and saw the short, non-latching case); dashboard 36/36 and `tsc` clean; bridge 18/18. Deployed binaries match `build/qnx/stage3` (`cksum`), all six `STARTED`. |
+| 1 s SIGSTOP, SYN-A (basal) | pump `cur_rate_ulh=0 flags=0x1` during the stop; after SIGCONT `ALARM alarms=0x40 rate 0`, `stalls=1`; RESUME to `RUNNING` 20000. |
+| 1 s SIGSTOP, SYN-B (`stop_on_fault`) | same: `ALARM alarms=0x40`, `stalls=2`; RESUME to `RUNNING` 10000. |
+| Short stops, SYN-A | 5 x (`kill -STOP`, `sleep 0.05`, `kill -CONT`): wakes 46–58 ms late (log), so gaps of about 56–68 ms. No alarm, state `RUNNING` 20000 throughout, `stalls` 2 -> 7. |
+| AC2 | 10 kills: kill to `DEGRADED_SAFE` 1.73–6.74 ms (max **6.74 ms**), to `RUNNING` 32.0–36.5 ms, restart 2.5–5.0 ms, latched stamps at or after the kill 10/10, `EBADF`. Volume over the infusion (counters started at 50 888 nL): model 587 500 nL, pump about 587 498 nL, expected 587 504 nL. 2 misses during the run (wakes 10.3 and 10.1 ms late); both gaps stayed inside the 20 ms expiry, `stalls` unchanged. |
+| AC3, one run (`preship_ac3d`) | window 3541 ticks, **2 misses** (1 skipped), state `RUNNING` at the end, `stalls=0`. Trace: 1 `DEADLINE_MISS` event, 2 ticks over 5 ms late, both about 6.8 s after the infusion start. While the loop was late, CPU 1 was held by `control_loop/idle` (98.3%) and the kernel clock thread, not by the burners: a VM wake stall, not the AI. The two wakes (ticks 681 and 683) were **19.87 ms** apart (trace timestamps), inside the 20 ms expiry, so the pump never expired and no stall was counted (correct). Rest of the run: lateness p99 1.46 ms, READY to RUNNING max 122 us, burners 48.9% + 48.8% of CPU 1, telemetry longest gap 57 ms. |
+
+Observation, not changed: in that AC3 run the loop logged tick 683 as 14.16 ms late, but its wake came 19.87 ms after tick 681's wake (4.29 ms late, which re-armed the timer). So that wake was about 4.2 ms after its expected time. The jitter counter seems to over-state lateness by one period after a re-arm that skips a tick (inference; `common/jitter.c` not examined).
+
+Not verified: the dashboard text "N pump-expiry stalls" in the browser (unit-tested parse only).
