@@ -1,7 +1,7 @@
 # Target processes (Stages 3 and 4). Build from Git Bash with the SDP's make:
 #   source ~/qnx800/qnxsdp-env.sh && make -C qnx
 # CHAOS=0 builds without the chaos hooks: no chaos binary, and ai_advisor, sensor_mgr and the
-# gateway have no burn / ramp / chaos code (devctl answers ENOSYS). A separate output folder
+# gateway have no burn / ramp / chaos code (devctl answers ENOTTY). A separate output folder
 # keeps both builds apart: make -C qnx CHAOS=0 OUT=../build/qnx/nochaos
 CC      = qcc -Vgcc_ntox86_64
 CFLAGS  = -std=gnu17 -O2 -Wall -Wextra -Werror

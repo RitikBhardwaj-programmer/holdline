@@ -611,7 +611,8 @@ allow chaos_t self:ability {
 };
 
 # QPLMS serves /dev/plms and starts every HoldLine process with `stype`
-# (settypeid). gain_priv lists what the started types gain; secpolcompile requires it.
+# (settypeid). No gain_priv rule is needed: each started type's abilities are declared in
+# its own rules above (docs/vm-notes.md "secpol facts").
 allow_attach plms_t {
     /dev/name/local/plms
     /dev/plms

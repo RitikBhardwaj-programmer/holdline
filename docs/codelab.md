@@ -186,7 +186,7 @@ static inline int hl_io_unblock(resmgr_context_t *ctp, io_pulse_t *msg, void *oc
 }
 ```
 
-- **`/dev/pump` (`pump_mgr`) watchdog and cap**: `control_loop` sends commands using `HL_DCMD_PUMP_SET` (`devctl`), carrying `rate_ulh`, `expire_ns` (tick time + `2*T` = 20 ms, capped at `HL_PUMP_MAX_TTL_NS` = 100 ms), and `cap_nl` (remaining bolus volume, or `-1`). On every `SET` or `GET`, `advance()` ([qnx/pump_mgr/pump_mgr.c:58-78](../qnx/pump_mgr/pump_mgr.c#L58-L78)) integrates flow lazily, carries the integer division remainder `P.rem` across `SET`s, stops at `cap_nl`, and zeroes the rate if `now >= P.expire_ns`:
+- **`/dev/pump` (`pump_mgr`) watchdog and cap**: `control_loop` sends commands using `HL_DCMD_PUMP_SET` (`devctl`), carrying `rate_ulh`, `expire_ns` (tick time + `2*T` = 20 ms; `pump_mgr` rejects with `EINVAL` an `expire_ns` more than `HL_PUMP_MAX_TTL_NS` = 100 ms ahead), and `cap_nl` (remaining bolus volume, or `-1`). On every `SET` or `GET`, `advance()` ([qnx/pump_mgr/pump_mgr.c:58-78](../qnx/pump_mgr/pump_mgr.c#L58-L78)) integrates flow lazily, carries the integer division remainder `P.rem` across `SET`s, stops at `cap_nl`, and zeroes the rate if `now >= P.expire_ns`:
 
 ```c
             int64_t to = now;
@@ -593,7 +593,7 @@ On the VM, verify `C11` (`HL_WHY_SOURCE`) directly at basal 20 000 µL/h:
 All numbers below are **measured in this VM** ([docs/traces/stage4_ac7_secure.txt](traces/stage4_ac7_secure.txt), [docs/vm-notes.md](vm-notes.md)):
 
 - **Without Confirm (`AC7a`)**: `advisory id=1` fired at `40 025 Pa`, slope `4998 Pa/s`; state stayed `RUNNING` at `20 000 µL/h` until `control_loop`'s own `80 kPa` occlusion alarm transitioned `RUNNING->ALARM` (`alarms=0x4`) at ~13 s.
-- **With Confirm (`AC7b`)**: `confirm` sent `CMD kind=5 (STOP) -> ACCEPTED`, transitioning `RUNNING->IDLE` ~0.25 s after the advisory (`confirmed:true` broadcast).
+- **With Confirm (`AC7b`)**: `confirm` sent `CMD kind=5 (STOP) -> ACCEPTED`, transitioning `RUNNING->IDLE`. The test client confirmed as soon as the advisory arrived (both at 4.11 s in the trace); the gateway re-sent the advisory with `confirmed:true` 0.25 s later.
 - **Rule `C11` (`M1` check)**: `hl_ctl rate 30000 ai` -> `REJECTED why=11` (`HL_WHY_SOURCE`); `hl_ctl rate 15000 ai` -> `ACCEPTED`.
 - **Disconnect (`AC8`)**: Stopping a TCP client or the host Node bridge leaves the infusion `RUNNING` and delivering volume unchanged.
 - **Advisor freeze (`M4`)**: During a 6 s `SIGSTOP` of `ai_advisor`, operator `stop`/`profile`/`start` commands answered in **0.9–1.1 ms** with longest telemetry gap **78 ms**.

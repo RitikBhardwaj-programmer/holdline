@@ -160,7 +160,7 @@ int main(int argc, char **argv)
     iofunc_func_init(_RESMGR_CONNECT_NFUNCS, &g_connect, _RESMGR_IO_NFUNCS, &g_io);
     g_io.read = io_read;
 #ifdef HOLDLINE_CHAOS
-    g_io.devctl = io_devctl; /* without the flag the default devctl answers ENOSYS */
+    g_io.devctl = io_devctl; /* without the flag the default devctl answers ENOTTY */
 #endif
     g_io.unblock = hl_io_unblock; /* see hl_qnx.h: the default one did not unblock */
     iofunc_attr_init(&g_attr, S_IFNAM | 0444, NULL, NULL);

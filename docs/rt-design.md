@@ -247,6 +247,7 @@ Reviews: `.handoff/2026-12-03-preship-opus-review.txt` (H, M, L ids) and `.hando
 - **M4, rest.** The chaos actions that talk to `ai_advisor` (`burn_ai*`, `ai_pump_write`) still run in the main gateway thread and wait for the advisor. Only a `-DHOLDLINE_CHAOS` build has them.
 - **Stale advisory after the advisor dies or stops (Antigravity finding 2).** The gateway keeps the last advisory when reads of `/dev/advisor` fail: a new client is not sent it, and it stays confirmable (a Confirm can only send `STOP`).
 - **Check-to-connect race in the H2 exe check (finding 3).** Between `hl_caller_is(ctl_pid)` and `ConnectAttach` the pid could exit and be reused; no post-attach check (`ConnectServerInfo`) is done.
+- **Burn semaphore and CPU bounds (full-project review, not fixed to keep the measured binaries).** `ai_advisor` calls `sem_init` on `g_burn_go` for every burn and never `sem_destroy` (undefined behaviour after repeated burns; no fault seen in the demo runs). `sensor_mgr` and `pump_mgr` do not check `-c` >= 32 before `1u << cpu` (the other processes do); `plms.conf` passes only 0 or 1.
 - **Malformed `epoch` (finding 5).** A non-integer or out-of-range `epoch` in `confirm`/`dismiss` counts as absent, so only the advisory id is compared.
 
 ## 12. Open points to check on the VM (Stage 1 and 3)

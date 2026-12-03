@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run ON the VM: show that a CHAOS=0 build answers the chaos devctls with ENOSYS.
+# Run ON the VM: show that a CHAOS=0 build answers the chaos devctls with ENOTTY (25).
 # Needs the CHAOS=0 binaries in /data/holdline/nochaos (build: make -C qnx CHAOS=0 OUT=../build/qnx/nochaos;
 # copy sensor_mgr and ai_advisor) and s4_probe in /data/holdline/bin. QPLMS must be stopped first
 # (sh vm-proof-stage4.sh down). The probes run under the types that may connect (policy):

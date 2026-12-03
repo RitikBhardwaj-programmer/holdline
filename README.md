@@ -67,11 +67,13 @@ flowchart LR
 | Target | x86_64 VM made by `mkqnximage --type=vmware`, 2 vCPUs, 2 GB RAM, NAT. Kernel `procnto-smp-instr` (needed by `tracelogger`). |
 | Hypervisor | VMware Workstation Pro 26 on Windows 11 (with Hyper-V on: set `vhv.enable = "FALSE"`, see below). |
 | Toolchain | `qcc -Vgcc_ntox86_64`, C17 (`-std=gnu17 -Wall -Wextra -Werror`), from Git Bash with `qnxsdp-env.sh` sourced. |
-| Host tools | Git Bash, Node 24 (bridge and dashboard), Python 3 (proof clients in `scripts/`), any C17 gcc for the host unit tests (MSYS2 gcc was used), an SSH key for the VM. |
+| Host tools | Git Bash, Node 24 (bridge and dashboard), Python 3 (proof clients in `scripts/`), any C17 gcc on `PATH` for the host unit tests (MSYS2 gcc was used), an SSH key for the VM (see below). |
 
 Host gotchas, all from [`docs/vm-notes.md`](docs/vm-notes.md):
 - On a Hyper-V host the mkqnximage VMware template does not start until `vhv.enable = "FALSE"` is set in `local/vmware_files/vmware.vmx`. Check it again after every `--clean`.
 - `mkqnximage --getip` does not work here. Use `sh scripts/vm-wait.sh`, which tries the VMnet8 DHCP addresses over ssh and prints the IP.
+- **The VMware NAT subnet differs between installs.** The scripts default to `192.168.195.128`–`.131` (this laptop). On another host, set `HOLDLINE_VM_IPS` (space-separated list) for `vm-wait.sh`, and pass `--ip <vm-ip>` to the bridge. VMware's DHCP leases are in `C:\ProgramData\VMware\vmnetdhcp.leases`.
+- **SSH key.** The image trusts the public key given to `mkqnximage --ssh-ident`. The scripts use the private key `~/.ssh/holdline_vm_ed25519`, or the path in `HOLDLINE_VM_KEY`. Make one with `ssh-keygen -t ed25519 -f ~/.ssh/holdline_vm_ed25519`. After an image rebuild on the same IP, remove the old host key from `~/.ssh/known_hosts`, or ssh fails quietly.
 - Timing proofs need a quiet host: laptop on AC power and minimum processor state 100%. On battery the VM shows wake stalls of 6–14 ms.
 
 ## Build and run
@@ -83,15 +85,22 @@ make -C qnx                                        # output build/qnx/stage3/ (c
 make -C qnx CHAOS=0 OUT=../build/qnx/nochaos       # optional: no chaos code at all
 ```
 
-**2. Make the image** (VM powered off). `install.sh` copies the snippets from `system/mkqnximage/` into the image folder (outside the repo) and prints the exact `mkqnximage` line:
+**2. Make the image** (VM powered off). `install.sh` creates the image folder if needed (default `~/qnxvm/holdline`, or `HOLDLINE_IMG_DIR`; keep it outside the repo), copies the snippets from `system/mkqnximage/` into its `local/snippets/`, and prints the exact `mkqnximage` lines for your paths:
 ```
 sh system/mkqnximage/install.sh [image-folder]
-# then, from cmd with qnxsdp-env.bat:
-mkqnximage --type=vmware --hostname=holdline --cpu=2 --ram=2G --ssh-ident=<your-key>.pub --noprompt --secpol=secure --policy=<repo>/system/secpol.txt --clean
+CHAOS=0 sh system/mkqnximage/install.sh [image-folder]   # instead: an image without the chaos hooks (needs the CHAOS=0 build)
 ```
+Then, from **cmd** (not Git Bash), run what it printed:
+```
+call <sdp>\qnxsdp-env.bat
+cd /d <image-folder>
+mkqnximage --type=vmware --hostname=holdline --cpu=2 --ram=2G --ssh-ident=<key>.pub --noprompt --secpol=secure --policy=<repo>/system/secpol.txt --clean
+```
+Run `mkqnximage` inside the image folder, never in the repo (it writes `local/` and `output/` where it runs). `--policy` and `--ssh-ident` need Windows paths such as `C:/Users/<you>/holdline/system/secpol.txt`, because cmd does not understand Git Bash paths like `/c/...`.
+
 The image carries `plms`, the binaries, `system/plms.conf` and the secure policy `system/secpol.txt`. At boot, `post_start.custom` starts QPLMS as type `plms_t`, and QPLMS starts all six processes with their own types. Nothing is started by hand.
 
-**3. Boot and find the VM:**
+**3. Boot and find the VM.** On a Hyper-V host, first check that `<image-folder>/local/vmware_files/vmware.vmx` has `vhv.enable = "FALSE"`. Then open that `vmware.vmx` in VMware Workstation (or run `mkqnximage --run` in the image folder from cmd). Power the VM on (the first boot can take a few minutes), then:
 ```
 sh scripts/vm-wait.sh          # prints e.g. 192.168.195.131
 ```
@@ -127,7 +136,7 @@ One row per acceptance criterion of the spec. "Trace" files are in `docs/traces/
 | AC | Claim | QNX feature / API | Source | Config | Result (measured in this VM) | Evidence |
 |---|---|---|---|---|---|---|
 | AC1 | The system boots from the repo's build and all processes start under QPLMS, each as its own secpol type. | QPLMS (`plms`, `plmsctrl`), `stype` per task, `mkqnximage --secpol=secure` | `system/mkqnximage/install.sh`, `system/mkqnximage/post_start.custom`, `system/mkqnximage/ifs_files.custom` | `system/plms.conf` (six `component` blocks, `stype`); `system/secpol.txt` types `sensor_t`, `pump_t`, `ctl_t`, `ai_t`, `gateway_t`, `chaos_t`, `plms_t` | Cold boot of the final image: all six `STARTED`, each in its own type; VM binaries match the build checksums. | `stage6_ac1.txt`, `stage4_ac1_boot.txt` |
-| AC2 | Killing `sensor_mgr` puts the loop in DEGRADED_SAFE at the next tick, QPLMS restarts the driver, and the volume stays inside the profile. | Resource manager (`secpol_resmgr_attach`), QPLMS `repair = "RESTART"`, `timer_timeout()` with a custom unblock handler, `CLOCK_MONOTONIC` latched stamps | `qnx/sensor_mgr/sensor_mgr.c`, `qnx/hl_rm.h:27`, `qnx/hl_qnx.h` (`hl_io_unblock`), `qnx/common/state.c`, `qnx/chaos/chaos.c` (`do_kill_sensor`) | `plms.conf` `recovery` task, `max_tries = 100000`; secpol `allow_attach sensor_t` (`secpol.txt:557`) | Final build, 10 of 10 kills: kill -> DEGRADED_SAFE 1.81–7.92 ms (max 7.92 ms, T = 10 ms), -> RUNNING 31.8–38.3 ms, restart 2.67–5.45 ms. Volume: model 588 611 nL, pump 588 610 nL, expected 588 196 nL. | `preship_ac2_final.txt`, `stage6_ac2.txt`, `stage5_syna_kill_latched.jpg`, `stage5_kill_synb_resume.jpg` |
+| AC2 | Killing `sensor_mgr` puts the loop in DEGRADED_SAFE at the next tick, QPLMS restarts the driver, and the volume stays inside the profile. | Resource manager (`secpol_resmgr_attach`), QPLMS `repair = "RESTART"`, `timer_timeout()` with a custom unblock handler, `CLOCK_MONOTONIC` latched stamps | `qnx/sensor_mgr/sensor_mgr.c`, `qnx/control_loop/control_loop.c` (`timer_timeout` budgets, latched fault stamps), `qnx/hl_rm.h:27`, `qnx/hl_qnx.h` (`hl_io_unblock`), `qnx/common/state.c`, `qnx/chaos/chaos.c` (`do_kill_sensor`) | `plms.conf` `recovery` task, `max_tries = 100000`; secpol `allow_attach sensor_t` (`secpol.txt:557`) | Final build, 10 of 10 kills: kill -> DEGRADED_SAFE 1.81–7.92 ms (max 7.92 ms, T = 10 ms), -> RUNNING 31.8–38.3 ms, restart 2.67–5.45 ms. Volume: model 588 611 nL, pump 588 610 nL, expected 588 196 nL. | `preship_ac2_final.txt`, `stage6_ac2.txt`, `stage5_syna_kill_latched.jpg`, `stage5_kill_synb_resume.jpg` |
 | AC3 | With the AI saturating the loop's core for 30 s, the loop misses no deadline. | `SCHED_FIFO` 50, `ThreadCtl(_NTO_TCTL_RUNMASK_GET_AND_SET_INHERIT)`, `timer_create` + `SIGEV_PULSE_INIT`, `ChannelCreate(_NTO_CHF_FIXED_PRIORITY)`, `TraceEvent()`, `tracelogger` linear mode, `pthread_setname_np` | `qnx/control_loop/control_loop.c` (lines 404, 446, 469–471), `qnx/hl_qnx.h:111` (`hl_pin_inherit`), `qnx/ai_advisor/ai_advisor.c` (burn), `qnx/common/jitter.c`, `scripts/vm-proof-stage6.sh`, `scripts/stage6_trace.py` | `plms.conf` `control_loop -i -T -c 1`; secpol type `trace_t` (`secpol.txt:635`) | Final build, run e: 0 misses in 3539 window ticks, 0 `DEADLINE_MISS` in the trace, loop READY -> RUNNING max 90 us, burners 49.0% + 49.0% of CPU 1. Stage 6 runs 1–3: 0 misses in about 3540 ticks each, trace max lateness 1.6 / 4.0 / 2.3 ms. Thread names in every trace. Two other final-build runs (b, d) had 2 misses each from VM wake stalls outside or not caused by the burn (see vm-notes). | `stage6_preship_ac3e.txt`, `stage6_ac3_run1.txt`–`run3.txt`, `stage6_trace_excerpts.txt`, `stage7_ac3_dashboard_burn_1920.jpg` |
 | AC4 | The same burn with the loop at the AI's priority misses deadlines, and the trace shows why. | Same as AC3; `control_loop -p 10` | `scripts/vm-proof-stage6.sh contrast` | `plms.conf` `control_loop` args (changed only for the run) | 3000 misses in 3424 ticks, max lateness 11.1 ms. Trace: `ai/burn-1` and `ai/burn-2` held CPU 1 for 98% of the late time; READY -> RUNNING mean 6.9 ms (vs max 0.12 ms at priority 50). The loop failed safe: pump timeout -> ALARM, rate 0. | `stage6_ac4_contrast_rr10.txt`, `stage6_trace_excerpts.txt` |
 | AC5 | An unsafe bolus from the dashboard is clamped to the profile maximum on QNX and logged. | Drug library and clamp on QNX, `TraceEvent` `HL_TE_CLAMP` | `qnx/common/clamp.c`, `qnx/common/druglib.c`, `qnx/common/state.c`, `qnx/gateway/gateway.c` (`unsafe_bolus`) | none (the library is compiled in; the dashboard sends only a profile id) | 20 mL requested -> 5 mL applied (CLAMPED); `rate 500000` -> 100000 uL/h; log line, trace event and telemetry `clamp_count`. | `stage4_stage3_proofs_secure.txt`, `stage5_burn_clamp_eperm.jpg` |

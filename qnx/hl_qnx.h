@@ -208,7 +208,7 @@ typedef struct {
 } hl_advisory;
 
 /* ai_advisor control (devctl on /dev/advisor), used by the gateway chaos hooks.
- * Compiled only with -DHOLDLINE_CHAOS; other builds answer ENOSYS. */
+ * Compiled only with -DHOLDLINE_CHAOS; other builds answer ENOTTY. */
 enum { HL_ADV_OP_TRY_PUMP = 1, HL_ADV_OP_BURN_RR = 2, HL_ADV_OP_BURN_FIFO50 = 3, HL_ADV_OP_BURN_OFF = 4 };
 typedef struct {
     int32_t op;

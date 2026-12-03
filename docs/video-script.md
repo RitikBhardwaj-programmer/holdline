@@ -45,7 +45,7 @@ If a take runs long, cut shot 7 first.
 
 ### Shot 2 — 0:15–0:30 — start an infusion
 - **Dashboard action:** Profile "SYN-A basal", click **Load**. Rate 20, click **Start**.
-- **On screen:** Events show "Load SYN-A basal: ACCEPTED" and "Start: ACCEPTED 20.0 mL/h". Loop state turns green **RUNNING**, rate 20.0 mL/h, the rate chart steps up.
+- **On screen:** Events show "Load SYN-A basal: ACCEPTED 1" and "Start: ACCEPTED 20.0 mL/h". Loop state turns green **RUNNING**, rate 20.0 mL/h, the rate chart steps up.
 - **Spoken:** "I load a synthetic drug profile and start 20 millilitres per hour. The limits live on QNX: this screen only sends requests and shows what the control loop applied."
 
 ### Shot 3 — 0:30–1:10 — AC3: the AI saturates the loop's core

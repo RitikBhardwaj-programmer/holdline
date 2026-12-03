@@ -2,7 +2,7 @@
  *   s4_probe adv-try [logfile]     HL_DCMD_ADV_CTL TRY_PUMP on /dev/advisor
  *   s4_probe sensor-off [logfile]  HL_DCMD_SENSOR_INJECT 0 on /dev/sensor
  * The optional logfile gets the output (QPLMS starts a probe without a terminal).
- * Prints the devctl() return value (an errno, 0 = done). Expected: ENOSYS (78) from a
+ * Prints the devctl() return value (an errno, 0 = done). Expected: ENOTTY (25) from a
  * build without -DHOLDLINE_CHAOS, EPERM (1) from a chaos build because this is not the gateway. */
 #include <errno.h>
 #include <fcntl.h>

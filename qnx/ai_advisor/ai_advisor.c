@@ -9,7 +9,7 @@
  *   -X  only that one attempt, then exit (run it under `on -T ai_t` and under another
  *       type: same binary, only the policy type differs; exit 0 = open worked)
  * Chaos builds only (-DHOLDLINE_CHAOS; other builds have no burn code and answer
- * the devctl with ENOSYS):
+ * the devctl with ENOTTY):
  *   -B  start with N burn threads (AC3 saturation; SCHED_RR at -p, default 10)
  *   -F  burn threads are SCHED_FIFO 50 instead (AC4 contrast, rt-design.md 2)
  *   devctl HL_DCMD_ADV_CTL (from the gateway chaos hooks): TRY_PUMP, BURN_*.

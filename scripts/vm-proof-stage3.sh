@@ -9,7 +9,7 @@ L=/data/holdline/log
 cd $B || exit 1
 
 drivers_up() {
-    slay -f sensor_mgr pump_mgr control_loop 2>/dev/null
+    for n in sensor_mgr pump_mgr control_loop; do slay $n >/dev/null 2>&1; done
     sleep 1
     $B/sensor_mgr -c ${CPU:-1} > $L/sensor.log 2>&1 &
     $B/pump_mgr -c ${CPU:-1} > $L/pump.log 2>&1 &
@@ -134,4 +134,4 @@ d)
     echo "usage: sh $0 a|b|b10|c|d"
     ;;
 esac
-slay -f sensor_mgr pump_mgr control_loop 2>/dev/null
+for n in sensor_mgr pump_mgr control_loop; do slay $n >/dev/null 2>&1; done
