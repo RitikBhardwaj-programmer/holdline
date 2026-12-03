@@ -442,8 +442,10 @@ static void handle_line(client *c, const char *line)
         send_bad_json(c);
         return;
     }
-    (void)hl_json_str(line, "id", reqid, sizeof reqid);
-    if (!id_ok(reqid)) {
+    /* An id that is present but not a string, or too long for reqid (23
+     * characters), is refused: a cut id must never run a command. */
+    const bool id_bad = hl_json_has(line, "id") && !hl_json_str(line, "id", reqid, sizeof reqid);
+    if (id_bad || !id_ok(reqid)) {
         const char *e = "{\"t\":\"error\",\"id\":\"\",\"msg\":\"bad request id\"}\n";
         send_line(c, e, strlen(e));
         return;

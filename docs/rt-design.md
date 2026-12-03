@@ -245,6 +245,9 @@ Reviews: `.handoff/2026-12-03-preship-opus-review.txt` (H, M, L ids) and `.hando
 - **L4, gateway slots.** 4 client slots and no idle timeout: 4 idle TCP clients lock the dashboard out. Availability only; no effect on the infusion (AC8).
 - **M3, rest.** TCP 9750 listens on all interfaces and has no authentication. VMware NAT keeps it on this laptop (inference). A release would bind it to one interface and add authentication; ship the `CHAOS=0` build for anything but the demo.
 - **M4, rest.** The chaos actions that talk to `ai_advisor` (`burn_ai*`, `ai_pump_write`) still run in the main gateway thread and wait for the advisor. Only a `-DHOLDLINE_CHAOS` build has them.
+- **Stale advisory after the advisor dies or stops (Antigravity finding 2).** The gateway keeps the last advisory when reads of `/dev/advisor` fail: a new client is not sent it, and it stays confirmable (a Confirm can only send `STOP`).
+- **Check-to-connect race in the H2 exe check (finding 3).** Between `hl_caller_is(ctl_pid)` and `ConnectAttach` the pid could exit and be reused; no post-attach check (`ConnectServerInfo`) is done.
+- **Malformed `epoch` (finding 5).** A non-integer or out-of-range `epoch` in `confirm`/`dismiss` counts as absent, so only the advisory id is compared.
 
 ## 12. Open points to check on the VM (Stage 1 and 3)
 Stage 3 status of each point is in `docs/vm-notes.md` ("rt-design.md section 12 checks"): priority ceiling 63, `timer_timeout` through a pool driver, errno after a kill, pulse queueing and runmask inheritance are measured; priority inheritance at a busy server and the lateness floor stay open.

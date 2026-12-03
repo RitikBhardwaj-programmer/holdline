@@ -14,6 +14,9 @@
  * tokens (as Python's json.dumps writes them). */
 bool hl_json_line_ok(const char *line);
 
+/* True if `key` appears in key position, whatever its value. */
+bool hl_json_has(const char *line, const char *key);
+
 /* The string value of `key`, copied into out (at most n-1 bytes). False if
  * the key is missing, the value is not a string, or it does not fit. */
 bool hl_json_str(const char *line, const char *key, char *out, size_t n);

@@ -1,0 +1,27 @@
+# Antigravity review fixes, VM checks (2026-12-03)
+## Finding 1: s3_probe pumpflags (control_loop SIGSTOPped while IDLE)
+pumpflags: SET rate 0 (start clean)               rc=0 flags=0x0 cur_rate=0
+pumpflags: SET rate 1000, already expired         rc=0 flags=0x1 cur_rate=0
+pumpflags: SET rate 0 (next SET)                  rc=0 flags=0x0 cur_rate=0
+pumpflags: SET rate 1000, cap 0                   rc=0 flags=0x2 cur_rate=0
+pumpflags: SET rate 0 (next SET)                  rc=0 flags=0x0 cur_rate=0
+pumpflags: SET rate 1000, expires in 5 ms         rc=0 flags=0x0 cur_rate=1000
+pumpflags: GET after 20 ms                        flags=0x1 cur_rate=0
+pumpflags: GET (again)                            flags=0x1 cur_rate=0
+pumpflags: SET rate 0 (reports the expiry)        rc=0 flags=0x1 cur_rate=0
+pumpflags: SET rate 0 (next SET)                  rc=0 flags=0x0 cur_rate=0
+pumpflags: PASS
+rc=0
+state=IDLE rate_ulh=0 delivered_nl=0 pump_delivered_nl=1 pressure_pa=18635 profile=0 alarms=0x0 sensor_ok=1 pump_ok=1 bolus=0 bolus_left_nl=0
+ticks=1268 misses=6 skipped=4 dup=0 lateness_us min/mean/max=1107/1445/22156 clamp=0->0 (x0) stalls=0
+## Finding 4: request ids through the gateway (build/preship/m4_client.py)
+[  0.000s] {"t":"hello","proto":1}
+[  0.311s] sent {"op":"cmd","id":"abcdefghijklmnopqrstuvwxyz0123","kind":"profile","value":1}
+[  0.355s] {"t":"error","id":"","msg":"bad request id"}
+[  0.607s] sent {"op":"cmd","id":5,"kind":"profile","value":1}
+[  0.651s] {"t":"error","id":"","msg":"bad request id"}
+[  0.903s] sent {"op":"cmd","id":"abcdefghijklmnopqrstuvw","kind":"profile","value":1}
+[  0.904s] {"t":"result","id":"abcdefghijklmnopqrstuvw","ok":true,"result":"ACCEPTED","why":0,"requested":1,"applied":1} latency 0.9 ms
+[  1.213s] sent {"op":"cmd","kind":"profile","value":1}
+[  1.259s] {"t":"result","id":"","ok":true,"result":"ACCEPTED","why":0,"requested":1,"applied":1} latency 46.3 ms
+telemetry lines: 40 longest gaps (s, at): [(0.094, 0.86), (0.055, 0.76), (0.055, 0.51)]

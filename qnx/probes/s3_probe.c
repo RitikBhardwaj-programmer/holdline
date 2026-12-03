@@ -6,7 +6,8 @@
  *   s3_probe errno <path> [respawn-cmd]  read()/open() errno and time after a kill
  *   s3_probe pi [nopool]              priority inheritance at a busy server
  *   s3_probe pulses                   timer pulses queued during a stall
- *   s3_probe ceiling                  priority ceiling for a non-root uid */
+ *   s3_probe ceiling                  priority ceiling for a non-root uid
+ *   s3_probe pumpflags                pump EXPIRED/CAPPED reporting (control_loop stopped) */
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
@@ -472,8 +473,60 @@ static int mode_lowrate(int rate, int secs)
     return (diff >= -2 && diff <= 2) ? 0 : 1;
 }
 
+/* pumpflags: pre-ship review finding 1. A SET that expires at once (and one
+ * with cap 0) reports its flag in its own reply, and NOT again in the next
+ * SET; GET never clears the flags. Run while control_loop is stopped (it
+ * writes the pump every tick). Prints each reply's flags. */
+static int pump_set(int fd, int32_t rate, int64_t expire, int64_t cap, const char *what)
+{
+    hl_pump_io io;
+    memset(&io, 0, sizeof io);
+    io.rate_ulh = rate;
+    io.expire_ns = expire;
+    io.cap_nl = cap;
+    int rc = devctl(fd, HL_DCMD_PUMP_SET, &io, sizeof io, NULL);
+    printf("pumpflags: SET %-34s rc=%d flags=0x%x cur_rate=%d\n", what, rc, io.flags, io.cur_rate_ulh);
+    return rc == EOK ? (int)io.flags : -1;
+}
+
+static int mode_pumpflags(void)
+{
+    int fd = open(HL_DEV_PUMP, O_RDWR);
+    if (fd == -1) {
+        perror("open " HL_DEV_PUMP);
+        return 1;
+    }
+    hl_pump_io g;
+    int ok = 1;
+    (void)pump_set(fd, 0, hl_now_ns() + 20000000LL, -1, "rate 0 (start clean)");
+    /* 1. expires at once: reported in its own reply, not in the next SET */
+    ok &= pump_set(fd, 1000, hl_now_ns() - 1, -1, "rate 1000, already expired") == (int)HL_PUMP_F_EXPIRED;
+    ok &= pump_set(fd, 0, hl_now_ns() + 20000000LL, -1, "rate 0 (next SET)") == 0;
+    /* 2. cap 0: same */
+    ok &= pump_set(fd, 1000, hl_now_ns() + 20000000LL, 0, "rate 1000, cap 0") == (int)HL_PUMP_F_CAPPED;
+    ok &= pump_set(fd, 0, hl_now_ns() + 20000000LL, -1, "rate 0 (next SET)") == 0;
+    /* 3. expiry seen by GET: GET reports it twice (never clears it), then
+     * the next SET reports it once and clears it */
+    ok &= pump_set(fd, 1000, hl_now_ns() + 5000000LL, -1, "rate 1000, expires in 5 ms") == 0;
+    usleep(20000);
+    for (int i = 0; i < 2; i++) {
+        memset(&g, 0, sizeof g);
+        (void)devctl(fd, HL_DCMD_PUMP_GET, &g, sizeof g, NULL);
+        printf("pumpflags: GET %-34s flags=0x%x cur_rate=%d\n", i ? "(again)" : "after 20 ms", g.flags, g.cur_rate_ulh);
+        ok &= g.flags == HL_PUMP_F_EXPIRED;
+    }
+    ok &= pump_set(fd, 0, hl_now_ns() + 20000000LL, -1, "rate 0 (reports the expiry)") == (int)HL_PUMP_F_EXPIRED;
+    ok &= pump_set(fd, 0, hl_now_ns() + 20000000LL, -1, "rate 0 (next SET)") == 0;
+    printf("pumpflags: %s\n", ok ? "PASS" : "FAIL");
+    close(fd);
+    return ok ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc >= 2 && strcmp(argv[1], "pumpflags") == 0) {
+        return mode_pumpflags();
+    }
     if (argc >= 2 && strcmp(argv[1], "lowrate") == 0) {
         return mode_lowrate(argc >= 3 ? atoi(argv[2]) : 100, argc >= 4 ? atoi(argv[3]) : 10);
     }

@@ -134,6 +134,9 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
         advance(now); /* an already-expired or zero-cap command drops to 0 at once */
         fill_status(&io);
         io.flags |= old_flags;
+        /* Reported now; a new command that expired or capped at once must not
+         * report it again in the next SET. GET never clears the flags. */
+        P.flags = 0;
         pthread_mutex_unlock(&P.mu);
     } else if (dcmd == HL_DCMD_PUMP_GET) {
         if (msg->i.nbytes < (int32_t)sizeof io) {

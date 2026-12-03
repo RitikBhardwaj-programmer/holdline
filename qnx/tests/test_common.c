@@ -1053,6 +1053,18 @@ static void test_json_line(void)
     CHECK(strcmp(str, "stop") == 0);
     CHECK(!hl_json_str("{\"kind\":\"averyveryverylongvalue\"}", "kind", str, sizeof str)); /* does not fit */
     CHECK(!hl_json_str("{\"kind\":5}", "kind", str, sizeof str));
+
+    /* Request ids (gateway reqid[24]): present + not a string or too long =
+     * refused (preship review finding 4). */
+    char id[24];
+    CHECK(hl_json_has("{\"op\":\"cmd\",\"id\":\"x\"}", "id"));
+    CHECK(hl_json_has("{\"id\":5}", "id"));
+    CHECK(!hl_json_has("{\"op\":\"cmd\"}", "id"));
+    CHECK(!hl_json_has("{\"op\":\"id\"}", "id"));                    /* value, not key */
+    CHECK(hl_json_str("{\"id\":\"abcdefghijklmnopqrstuvw\"}", "id", id, sizeof id));   /* 23 */
+    CHECK_EQ(strlen(id), 23);
+    CHECK(!hl_json_str("{\"id\":\"abcdefghijklmnopqrstuvwx\"}", "id", id, sizeof id)); /* 24 */
+    CHECK(!hl_json_str("{\"id\":5}", "id", id, sizeof id));
 }
 
 /* ---------------- jitter (rt-design 4, 10) ---------------- */

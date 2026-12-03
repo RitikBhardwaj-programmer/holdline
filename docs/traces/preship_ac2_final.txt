@@ -1,0 +1,69 @@
+host BatteryStatus=2 (AC)
+stop : ACCEPTED
+profile 1: ACCEPTED
+start 50000: ACCEPTED
+kill  1: ->DEGRADED_SAFE   7.70 ms  ->RUNNING  37.75 ms  restart 4.49 ms  sensor_fail   7.70 ms  errno 9  latched>=kill True
+kill  2: ->DEGRADED_SAFE   7.92 ms  ->RUNNING  37.75 ms  restart 4.45 ms  sensor_fail   7.92 ms  errno 9  latched>=kill True
+kill  3: ->DEGRADED_SAFE   7.54 ms  ->RUNNING  37.37 ms  restart 5.44 ms  sensor_fail   7.54 ms  errno 9  latched>=kill True
+kill  4: ->DEGRADED_SAFE   2.04 ms  ->RUNNING  32.24 ms  restart 2.67 ms  sensor_fail   2.04 ms  errno 9  latched>=kill True
+kill  5: ->DEGRADED_SAFE   7.29 ms  ->RUNNING  37.39 ms  restart 4.04 ms  sensor_fail   7.29 ms  errno 9  latched>=kill True
+kill  6: ->DEGRADED_SAFE   7.86 ms  ->RUNNING  38.26 ms  restart 4.14 ms  sensor_fail   7.86 ms  errno 9  latched>=kill True
+kill  7: ->DEGRADED_SAFE   7.38 ms  ->RUNNING  37.74 ms  restart 4.37 ms  sensor_fail   7.38 ms  errno 9  latched>=kill True
+kill  8: ->DEGRADED_SAFE   2.04 ms  ->RUNNING  32.33 ms  restart 4.52 ms  sensor_fail   2.04 ms  errno 9  latched>=kill True
+kill  9: ->DEGRADED_SAFE   7.36 ms  ->RUNNING  37.24 ms  restart 4.16 ms  sensor_fail   7.36 ms  errno 9  latched>=kill True
+kill 10: ->DEGRADED_SAFE   1.81 ms  ->RUNNING  31.82 ms  restart 4.51 ms  sensor_fail   1.81 ms  errno 9  latched>=kill True
+stop : ACCEPTED
+{
+ "kills": 10,
+ "episodes": 10,
+ "all_latched_not_before_kill": true,
+ "to_degraded_ms": [
+  7.704,
+  7.922,
+  7.542,
+  2.043,
+  7.291,
+  7.865,
+  7.385,
+  2.044,
+  7.365,
+  1.806
+ ],
+ "to_running_ms": [
+  37.748,
+  37.748,
+  37.369,
+  32.242,
+  37.393,
+  38.258,
+  37.74,
+  32.334,
+  37.238,
+  31.815
+ ],
+ "restart_ms": [
+  4.493,
+  4.452,
+  5.445,
+  2.667,
+  4.044,
+  4.141,
+  4.369,
+  4.521,
+  4.156,
+  4.514
+ ],
+ "infusion_s": 42.35,
+ "state_end": "RUNNING",
+ "delivered_nl": 588611,
+ "pump_delivered_nl": 588610,
+ "expected_nl_at_50000": 588196,
+ "bound_nl_at_profile_max": 1176392,
+ "ticks": 6554,
+ "misses": 7,
+ "late_us": {
+  "min": 1090,
+  "mean": 1414,
+  "max": 22156
+ }
+}

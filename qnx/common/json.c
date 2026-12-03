@@ -167,6 +167,11 @@ static const char *jfind(const char *line, const char *key)
     }
 }
 
+bool hl_json_has(const char *line, const char *key)
+{
+    return jfind(line, key) != NULL;
+}
+
 bool hl_json_str(const char *line, const char *key, char *out, size_t n)
 {
     const char *p = jfind(line, key);
