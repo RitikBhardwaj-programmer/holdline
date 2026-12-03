@@ -603,11 +603,16 @@ int main(int argc, char **argv)
         hl_sensor_sample ss;
         int serr = 0;
         bool sensor_ok = sensor_step(wake, &ss, &last_seq, &serr);
+        /* Latched fault times use the moment the read finished, not the wake: a kill can land
+         * between the wake and sensor_step, and chaos stamps its t_ns just before kill(). A wake
+         * stamp would then be earlier than the kill and the dashboard would drop the episode.
+         * The state machine still runs on the wake time (in.now_ns). */
+        const int64_t step_t = hl_now_ns();
         if (!sensor_ok) {
             g_fault.last_sensor_errno = serr;
             if (prev_sensor_ok) {
                 g_fault.sensor_fail_count++;
-                g_fault.sensor_fail_t_ns = wake;
+                g_fault.sensor_fail_t_ns = step_t;
             }
         }
         if (!sensor_ok && (prev_sensor_ok || serr != prev_serr)) {
@@ -628,7 +633,7 @@ int main(int argc, char **argv)
         hl_sm_tick(&g_sm, &in, &o);
         out = o;
         if (o.state_changed) {
-            latch_state(o.from, o.to, wake);
+            latch_state(o.from, o.to, step_t);
             if (g_trace) {
                 hl_trace(HL_TE_STATE, (int)o.from, (int)o.to);
             }

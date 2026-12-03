@@ -7,10 +7,16 @@ import { LineSplitter, checkOutgoing, backoffMs } from "./framing.js";
 
 /** The dashboard's own origins (Vite dev 5180, preview 5181). */
 export const DEFAULT_ORIGINS = ["http://127.0.0.1:5180", "http://localhost:5180", "http://127.0.0.1:5181", "http://localhost:5181"];
-/** A request line is at most 511 bytes (gateway); a WebSocket frame over 1 KiB is refused. */
+/** A request line is at most 511 bytes with its newline (gateway); a WebSocket frame over 1 KiB is refused. */
 export const MAX_PAYLOAD = 1024;
 /** A browser that stops reading: drop it once this much is queued (the gateway drops slow clients too). */
 export const MAX_BUFFERED = 1 << 20;
+/**
+ * Refuse a request when no line came from the gateway for this long (telemetry is 20 Hz). A
+ * stalled gateway (e.g. during a FIFO burn) keeps the TCP link up, so a written request would
+ * wait in the buffers and run when the stall ends. This bounds that leftover window.
+ */
+export const GATEWAY_SILENT_MS = 500;
 
 /**
  * Origin rule: a listed origin, or no Origin header at all (a non-browser local client, which
@@ -19,11 +25,12 @@ export const MAX_BUFFERED = 1 << 20;
 export const originAllowed = (origin, allowed) => !origin || allowed.includes(origin);
 
 /**
- * opts: { candidates: string[], gwPort, wsPort, host = "127.0.0.1", origins = DEFAULT_ORIGINS }
+ * opts: { candidates: string[], gwPort, wsPort, host = "127.0.0.1", origins = DEFAULT_ORIGINS,
+ *         silentMs = GATEWAY_SILENT_MS }
  * Returns the WebSocketServer.
  */
 export function createBridge(opts) {
-  const { candidates, gwPort, wsPort, host = "127.0.0.1", origins = DEFAULT_ORIGINS } = opts;
+  const { candidates, gwPort, wsPort, host = "127.0.0.1", origins = DEFAULT_ORIGINS, silentMs = GATEWAY_SILENT_MS } = opts;
   const wss = new WebSocketServer({
     host,
     port: wsPort,
@@ -38,6 +45,7 @@ export function createBridge(opts) {
     let cand = 0;
     let closed = false;
     let up = false;
+    let lastLineAt = 0; // performance.now() of the last line from the gateway on this link; 0 = none yet
     const split = new LineSplitter();
     const deliver = (text) => {
       if (ws.readyState !== ws.OPEN) return;
@@ -59,13 +67,19 @@ export function createBridge(opts) {
       s.setTimeout(3000, () => !up && s.destroy()); // connect attempt too slow
       s.once("connect", () => {
         up = true;
-        attempt = 0;
+        lastLineAt = 0;
         s.setTimeout(0);
         split.reset();
         status();
       });
       s.on("data", (d) => {
-        for (const line of split.push(d)) deliver(line);
+        for (const line of split.push(d)) {
+          // Reset the backoff only once the gateway really talks: one with all its client slots
+          // taken accepts and closes at once, and must not be retried every 250 ms.
+          if (lastLineAt === 0) attempt = 0;
+          lastLineAt = performance.now();
+          deliver(line);
+        }
       });
       s.on("error", () => {}); // 'close' follows
       s.once("close", () => {
@@ -83,6 +97,7 @@ export function createBridge(opts) {
       const r = checkOutgoing(isBinary ? null : data.toString("utf8"));
       if (!r.ok) return send({ t: "error", id: "", msg: "bridge: " + r.msg });
       if (!up || !sock) return send({ t: "error", id: r.id, msg: "bridge: gateway link down" });
+      if (lastLineAt === 0 || performance.now() - lastLineAt > silentMs) return send({ t: "error", id: r.id, msg: "bridge: gateway silent" });
       sock.write(r.line);
     });
     ws.on("close", () => {

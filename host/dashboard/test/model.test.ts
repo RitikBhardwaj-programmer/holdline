@@ -125,6 +125,39 @@ test("two quick kills: each uses its own QNX kill time; an older DEGRADED_SAFE i
   assert.equal(m.faultSummary().line, "kill → DEGRADED_SAFE 6.0 ms · → RUNNING 36.0 ms · restart 5.0 ms");
 });
 
+test("a fault stamped before the kill is not this kill's episode (no tolerance on the screen)", () => {
+  // control_loop stamps the fault times after sensor_step returns, so a failure this kill caused is
+  // always later than the kill's t_ns. A time before it belongs to an earlier episode; accepting
+  // "kill - one period" would let a previous kill's DEGRADED_SAFE (about 5 ms before the next kill
+  // when two are sent back to back) count as the new one.
+  const m = new Model();
+  m.apply(tel({ fault: F0 }), 0);
+  m.apply(killReply(), 10);
+  const early = K - 200_000; // 0.2 ms before the kill: the old wake stamp of the race in the review
+  m.apply(tel({ fault: { ...F0, degraded_count: 2, sensor_fail_count: 2, degraded_t_ns: early, sensor_fail_t_ns: early, running_t_ns: early + 30e6 } }), 50);
+  assert.equal(m.faultSummary().main, "loop saw no sensor failure");
+  // The same episode stamped after sensor_step (the fixed control_loop) is shown.
+  const late = K + 300_000;
+  m.apply(tel({ fault: { ...F0, degraded_count: 2, sensor_fail_count: 2, degraded_t_ns: late, sensor_fail_t_ns: late, running_t_ns: late + 30e6 } }), 100);
+  assert.equal(m.faultSummary().line, "kill → DEGRADED_SAFE 0.3 ms · → RUNNING 30.3 ms · restart 4.2 ms");
+});
+
+test("a reconnect is not live until fresh telemetry comes; the pill gets the bridge's gateway port", () => {
+  const m = new Model();
+  up(m);
+  m.apply({ t: "bridge", gateway: "up", ip: "10.0.0.1", port: 9751 }, 0);
+  assert.equal(m.gatewayPort, 9751);
+  m.apply(tel(), 100);
+  assert.equal(m.link(150).lost, false);
+  m.setWs("closed", 200);
+  m.setWs("open", 300);
+  m.apply({ t: "bridge", gateway: "up", ip: "10.0.0.1", port: 9751 }, 300);
+  // Within 1 s of the old line, but that line came over the old connection.
+  assert.equal(m.link(350).reason, "no telemetry for 1 s");
+  m.apply(tel(), 400);
+  assert.equal(m.link(450).lost, false);
+});
+
 test("a sensor_mgr that is not back within 200 ms is said so", () => {
   const m = new Model();
   m.apply(tel({ fault: F0 }), 0);

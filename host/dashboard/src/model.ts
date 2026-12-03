@@ -35,6 +35,7 @@ export class Model {
   ws: WsState = "connecting";
   gateway: "up" | "down" | "unknown" = "unknown";
   gatewayIp = "";
+  gatewayPort: number | null = null;
   last: Telemetry | null = null; // last telemetry with fields (not busy)
   lastTelAt = 0; // host time of the last telemetry line of any kind
   stale = false;
@@ -92,6 +93,7 @@ export class Model {
     this.ws = s;
     if (s !== "open") {
       this.gateway = "unknown";
+      this.lastTelAt = 0; // a reconnect must see fresh telemetry before the link counts as live
       this.forgetAdvisory();
     }
   }
@@ -163,6 +165,7 @@ export class Model {
         const was = this.gateway;
         this.gateway = m.gateway;
         this.gatewayIp = m.ip;
+        this.gatewayPort = m.port ?? null;
         if (was !== m.gateway && !(was === "unknown" && m.gateway === "down")) this.addLog(now, "link", m.gateway === "up" ? `gateway ${m.ip} connected` : "gateway link down");
         if (m.gateway === "down") {
           this.lastTelAt = 0;

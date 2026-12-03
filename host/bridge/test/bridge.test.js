@@ -8,8 +8,8 @@ import { createBridge, originAllowed, DEFAULT_ORIGINS } from "../src/bridge.js";
 
 const ORIGIN = DEFAULT_ORIGINS[0];
 
-async function bridgeTo(gwPort) {
-  const wss = createBridge({ candidates: ["127.0.0.1"], gwPort, wsPort: 0 });
+async function bridgeTo(gwPort, extra = {}) {
+  const wss = createBridge({ candidates: ["127.0.0.1"], gwPort, wsPort: 0, ...extra });
   await once(wss, "listening");
   return { wss, url: `ws://127.0.0.1:${wss.address().port}` };
 }
@@ -95,6 +95,57 @@ test("lines pass both ways; the gateway socket closes when the browser leaves", 
   const gone = once(sock, "close");
   ws.close();
   await gone; // bridge destroyed its gateway socket
+  wss.close();
+  gw.close();
+});
+
+test("a silent gateway (link up, no lines) gets no request: it would run when the stall ends", async () => {
+  const gw = net.createServer();
+  gw.listen(0, "127.0.0.1");
+  await once(gw, "listening");
+  const conn = once(gw, "connection");
+  const { wss, url } = await bridgeTo(gw.address().port, { silentMs: 100 });
+  const ws = new WebSocket(url, { origin: ORIGIN });
+  const box = inbox(ws);
+  const [sock] = await conn;
+  let rx = "";
+  sock.on("data", (d) => { rx += d; });
+  await box.next((m) => m.t === "bridge" && m.gateway === "up");
+  // Connected, but no line yet: refused.
+  ws.send('{"op":"cmd","id":"s1","kind":"stop"}');
+  let e = await box.next((m) => m.t === "error" && m.id === "s1");
+  assert.equal(e.msg, "bridge: gateway silent");
+  // A fresh line: forwarded.
+  sock.write('{"t":"hello","proto":1}\n');
+  await box.next((m) => m.t === "hello");
+  ws.send('{"op":"cmd","id":"s2","kind":"stop"}');
+  while (!rx.includes("\n")) await once(sock, "data");
+  // Then silence longer than silentMs (a stalled gateway): refused again, nothing written.
+  await new Promise((r) => setTimeout(r, 200));
+  ws.send('{"op":"cmd","id":"s3","kind":"stop"}');
+  e = await box.next((m) => m.t === "error" && m.id === "s3");
+  assert.equal(e.msg, "bridge: gateway silent");
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(rx, '{"op":"cmd","id":"s2","kind":"stop"}\n');
+  ws.close();
+  wss.close();
+  gw.close();
+});
+
+test("a gateway that accepts and closes at once (slots full) is retried with growing backoff", async () => {
+  const gw = net.createServer((s) => s.destroy());
+  gw.listen(0, "127.0.0.1");
+  await once(gw, "listening");
+  let n = 0;
+  gw.on("connection", () => n++);
+  const { wss, url } = await bridgeTo(gw.address().port);
+  const ws = new WebSocket(url, { origin: ORIGIN });
+  await once(ws, "open");
+  await new Promise((r) => setTimeout(r, 1100));
+  // Backoff 250, 500, 1000 ms: connects at about 0, 250 and 750 ms. A reset on every connect
+  // would retry every 250 ms (5 connects).
+  assert.ok(n >= 2 && n <= 3, `connects in 1.1 s: ${n}`);
+  ws.close();
   wss.close();
   gw.close();
 });

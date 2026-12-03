@@ -30,9 +30,20 @@ function connect() {
   };
 }
 
+/**
+ * Sends one request line, or refuses it. While the link is lost (no telemetry for 1 s, stale or
+ * busy loop, gateway down) a request would wait in the TCP buffers and run on QNX when the stall
+ * ends, long after the operator clicked: refuse it instead (docs/protocol.md, "leftover window").
+ */
 function send(line: string): boolean {
+  const now = performance.now();
   if (!ws || ws.readyState !== WebSocket.OPEN) {
-    model.addLog(performance.now(), "error", "not sent: bridge not connected");
+    model.addLog(now, "error", "not sent: bridge not connected");
+    return false;
+  }
+  const link = model.link(now);
+  if (link.lost) {
+    model.addLog(now, "error", `not sent: link lost (${link.reason})`);
     return false;
   }
   ws.send(line);
@@ -42,13 +53,13 @@ const nextId = () => `d${++seq}`;
 const UNIT: Partial<Record<CmdKind, Unit>> = { start: "uL/h", rate: "uL/h", resume: "uL/h", bolus: "uL" };
 function cmd(kind: CmdKind, label: string, value?: number) {
   const id = nextId();
-  model.pending.set(id, { label, unit: UNIT[kind] });
-  send(cmdRequest(id, kind, value));
+  if (send(cmdRequest(id, kind, value))) model.pending.set(id, { label, unit: UNIT[kind] });
 }
 function chaos(action: ChaosAction, label: string, seconds?: number) {
   const id = nextId();
+  if (!send(chaosRequest(id, action, seconds))) return;
   model.pending.set(id, { label, unit: action === "unsafe_bolus" ? "uL" : "" });
-  if (send(chaosRequest(id, action, seconds))) model.addLog(performance.now(), "chaos", `${label} requested`);
+  model.addLog(performance.now(), "chaos", `${label} requested`);
 }
 /** mL or mL/h typed by the operator -> integer uL or uL/h on the wire. No limits here: QNX clamps. */
 const toMicro = (el: HTMLInputElement) => Math.round(Number(el.value) * 1000);
@@ -76,6 +87,9 @@ $("c-aiwrite").onclick = () => chaos("ai_pump_write", "AI writes /dev/pump");
 $("c-occl").onclick = () => chaos("occlude", "Occlusion ramp");
 $("c-occloff").onclick = () => chaos("occlude_off", "Clear occlusion");
 $("resetwin").onclick = () => model.resetWindow();
+/** Buttons that send a request: disabled while the link is lost (send() refuses then too). */
+const REQUEST_BUTTONS = ["loadprofile", "start", "setrate", "bolus", "stop", "resume",
+  "c-kill", "c-burn", "c-burnoff", "c-bolus", "c-aiwrite", "c-occl", "c-occloff"].map((id) => $<HTMLButtonElement>(id));
 
 $("confirm").onclick = () => {
   const a = model.advisory;
@@ -158,7 +172,8 @@ function render() {
   text("lostreason", link.reason);
   const pill = $("linkpill");
   pill.dataset.ok = link.lost ? "0" : "1";
-  text("linkpill", link.lost ? `link lost · ${link.reason}` : `live · gateway ${model.gatewayIp}:9750`);
+  text("linkpill", link.lost ? `link lost · ${link.reason}` : `live · gateway ${model.gatewayIp}${model.gatewayPort !== null ? ":" + model.gatewayPort : ""}`);
+  for (const b of REQUEST_BUTTONS) if (b.disabled !== link.lost) b.disabled = link.lost;
 
   const t = model.last;
   const st = $("state");
