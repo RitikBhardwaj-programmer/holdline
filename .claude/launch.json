@@ -4,7 +4,7 @@
     {
       "name": "bridge",
       "runtimeExecutable": "node",
-      "runtimeArgs": ["host/bridge/src/server.js", "--ip", "192.168.195.130"],
+      "runtimeArgs": ["host/bridge/src/server.js", "--ip", "192.168.195.131"],
       "port": 8790
     },
     {

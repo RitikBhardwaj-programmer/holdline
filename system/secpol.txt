@@ -9,6 +9,7 @@ type ctl_t;
 type ai_t;
 type gateway_t;
 type chaos_t;
+type trace_t;
 # WARNING (from the generator): Generated rules include some which may represent system or component
 # design issues. Search for WARNING in the output.
 
@@ -500,7 +501,7 @@ allow user_root_t self:ability {
     map_fixed
     xprocess_query:20-22,24-25,29-30,33-34,37-38,43-44,47-48
     channel_connect:slogger_t,devb_t,pipe_t,plms_t,ctl_t,pump_t,sensor_t
-    settypeid:plms_t,ai_t,sensor_t
+    settypeid:plms_t,ai_t,sensor_t,trace_t
     plms/query
 };
 
@@ -625,4 +626,16 @@ allow plms_t self:ability {
     able_create
     channel_connect:slogger_t
     settypeid:chaos_t,gateway_t,ctl_t,ai_t,pump_t,sensor_t
+};
+
+# Stage 6 proofs: `on -T trace_t tracelogger ...` from the ssh shell. Only this type
+# may start a kernel trace (the shell type itself has no `trace` ability). It may
+# write the .kev file (devb) and nothing of HoldLine. `trace` is what the SDP docs
+# require (tracelogger, TraceEvent); `priority` in case tracelogger raises its own.
+allow trace_t self:ability {
+    trace
+    priority
+    prot_exec
+    map_fixed
+    channel_connect:devb_t,slogger_t,pipe_t
 };

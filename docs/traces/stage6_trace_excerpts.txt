@@ -1,0 +1,77 @@
+# AC4 contrast (control_loop FIFO 10 = the AI's priority, 2 x SCHED_RR 10 burn): CPU 1 around the worst miss, tick 1038
+# scripts/stage6_trace.py build/s6/stage6_ac4_contrast_rr10_trace_full.txt --excerpt 1038
+tick 1038: expected at 0.000 ms; CPU 1 events until its TICK_END
+   0.469 ms  THREADY    procnto-smp-instr:clock_cpu_1
+   0.470 ms  THREADY    ai_advisor:ai/burn-2
+   0.497 ms  THRUNNING  procnto-smp-instr:clock_cpu_1
+   0.530 ms  THRUNNING  ai_advisor:ai/burn-2
+   0.531 ms  THREADY    ai_advisor:ai/burn-2
+   0.531 ms  THRUNNING  control_loop:control_loop/tick
+   0.537 ms  USER TICK_END: d0=1036 d1=0
+   0.538 ms  USER DEADLINE_MISS: d0=10523 d1=1036
+   0.539 ms  THRUNNING  ai_advisor:ai/burn-1
+   1.503 ms  THREADY    procnto-smp-instr:clock_cpu_1
+   1.504 ms  THREADY    ai_advisor:ai/burn-1
+   1.530 ms  THRUNNING  procnto-smp-instr:clock_cpu_1
+   1.547 ms  THREADY    control_loop:control_loop/tick
+   1.562 ms  THRUNNING  ai_advisor:ai/burn-1
+   3.145 ms  THREADY    procnto-smp-instr:ipi_cpu_1
+   3.145 ms  THREADY    ai_advisor:ai/burn-1
+   3.164 ms  THRUNNING  procnto-smp-instr:ipi_cpu_1
+   3.166 ms  THRUNNING  ai_advisor:ai/pool
+   3.179 ms  THREADY    gateway:gateway
+   3.229 ms  THRUNNING  ai_advisor:ai/burn-1
+   5.305 ms  THREADY    procnto-smp-instr:clock_cpu_1
+   5.305 ms  THREADY    ai_advisor:ai/burn-1
+   5.331 ms  THRUNNING  procnto-smp-instr:clock_cpu_1
+   5.360 ms  THRUNNING  ai_advisor:ai/burn-1
+   5.361 ms  THREADY    ai_advisor:ai/burn-1
+   5.361 ms  THRUNNING  ai_advisor:ai/burn-2
+  10.504 ms  THREADY    procnto-smp-instr:clock_cpu_1
+  10.507 ms  THREADY    ai_advisor:ai/burn-2
+  10.587 ms  THRUNNING  procnto-smp-instr:clock_cpu_1
+  10.687 ms  THRUNNING  ai_advisor:ai/burn-2
+  10.689 ms  THREADY    ai_advisor:ai/burn-2
+  10.689 ms  THRUNNING  control_loop:control_loop/tick
+  10.699 ms  USER TICK_START (d1 = wake lateness us): d0=1038 d1=10699
+  10.718 ms  THRUNNING  sensor_mgr:sensor/pool
+  10.734 ms  THREADY    control_loop:control_loop/tick
+  10.738 ms  THRUNNING  ai_advisor:ai/burn-1
+  11.299 ms  THREADY    procnto-smp-instr:clock_cpu_1
+  11.300 ms  THREADY    ai_advisor:ai/burn-1
+  11.379 ms  THRUNNING  procnto-smp-instr:clock_cpu_1
+  11.478 ms  THRUNNING  ai_advisor:ai/burn-1
+  13.263 ms  THREADY    procnto-smp-instr:clock_cpu_1
+  13.264 ms  THREADY    ai_advisor:ai/burn-1
+  13.290 ms  THRUNNING  procnto-smp-instr:clock_cpu_1
+  13.324 ms  THRUNNING  ai_advisor:ai/burn-1
+  15.254 ms  THREADY    procnto-smp-instr:clock_cpu_1
+  15.255 ms  THREADY    ai_advisor:ai/burn-1
+  15.281 ms  THRUNNING  procnto-smp-instr:clock_cpu_1
+  15.313 ms  THRUNNING  ai_advisor:ai/burn-1
+  15.314 ms  THREADY    ai_advisor:ai/burn-1
+  15.314 ms  THRUNNING  ai_advisor:ai/burn-2
+  20.250 ms  THREADY    procnto-smp-instr:clock_cpu_1
+  20.251 ms  THREADY    ai_advisor:ai/burn-2
+  20.277 ms  THRUNNING  procnto-smp-instr:clock_cpu_1
+  20.310 ms  THRUNNING  ai_advisor:ai/burn-2
+  20.310 ms  THREADY    ai_advisor:ai/burn-2
+  20.311 ms  THRUNNING  control_loop:control_loop/tick
+  20.314 ms  USER TICK_END: d0=1038 d1=0
+
+# AC3 run 2 (control_loop FIFO 50, same burn): CPU 1 around its latest wake, tick 3564
+# scripts/stage6_trace.py build/s6/stage6_ac3_run2_trace_full.txt --excerpt 3564
+tick 3564: expected at 0.000 ms; CPU 1 events until its TICK_END
+   3.822 ms  THREADY    procnto-smp-instr:clock_cpu_1
+   3.826 ms  THREADY    ai_advisor:ai/burn-1
+   3.908 ms  THRUNNING  procnto-smp-instr:clock_cpu_1
+   3.977 ms  THREADY    control_loop:control_loop/tick
+   4.018 ms  THRUNNING  control_loop:control_loop/tick
+   4.037 ms  USER TICK_START (d1 = wake lateness us): d0=3564 d1=4037
+   4.084 ms  THRUNNING  sensor_mgr:sensor/pool
+   4.107 ms  THREADY    control_loop:control_loop/tick
+   4.112 ms  THRUNNING  control_loop:control_loop/tick
+   4.120 ms  THRUNNING  pump_mgr:pump/pool
+   4.136 ms  THREADY    control_loop:control_loop/tick
+   4.138 ms  THRUNNING  control_loop:control_loop/tick
+   4.141 ms  USER TICK_END: d0=3564 d1=0

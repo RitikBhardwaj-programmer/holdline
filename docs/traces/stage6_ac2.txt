@@ -1,0 +1,68 @@
+stop : ACCEPTED
+profile 1: ACCEPTED
+start 50000: ACCEPTED
+kill  1: ->DEGRADED_SAFE   8.68 ms  ->RUNNING  39.11 ms  restart 4.02 ms  sensor_fail   8.68 ms  errno 9  latched>=kill True
+kill  2: ->DEGRADED_SAFE   5.74 ms  ->RUNNING  35.57 ms  restart 4.21 ms  sensor_fail   5.74 ms  errno 9  latched>=kill True
+kill  3: ->DEGRADED_SAFE   5.67 ms  ->RUNNING  35.38 ms  restart 4.19 ms  sensor_fail   5.67 ms  errno 9  latched>=kill True
+kill  4: ->DEGRADED_SAFE   5.50 ms  ->RUNNING  35.67 ms  restart 4.09 ms  sensor_fail   5.50 ms  errno 9  latched>=kill True
+kill  5: ->DEGRADED_SAFE   0.41 ms  ->RUNNING  30.51 ms  restart 3.91 ms  sensor_fail   0.41 ms  errno 9  latched>=kill True
+kill  6: ->DEGRADED_SAFE   0.88 ms  ->RUNNING  30.90 ms  restart 4.36 ms  sensor_fail   0.88 ms  errno 9  latched>=kill True
+kill  7: ->DEGRADED_SAFE   5.72 ms  ->RUNNING  35.70 ms  restart 4.45 ms  sensor_fail   5.72 ms  errno 9  latched>=kill True
+kill  8: ->DEGRADED_SAFE   3.17 ms  ->RUNNING  32.99 ms  restart 4.68 ms  sensor_fail   3.17 ms  errno 9  latched>=kill True
+kill  9: ->DEGRADED_SAFE   5.81 ms  ->RUNNING  36.01 ms  restart 4.4 ms  sensor_fail   5.81 ms  errno 9  latched>=kill True
+kill 10: ->DEGRADED_SAFE   6.03 ms  ->RUNNING  35.86 ms  restart 2.46 ms  sensor_fail   6.03 ms  errno 9  latched>=kill True
+stop : ACCEPTED
+{
+ "kills": 10,
+ "episodes": 10,
+ "all_latched_not_before_kill": true,
+ "to_degraded_ms": [
+  8.676,
+  5.743,
+  5.672,
+  5.504,
+  0.411,
+  0.878,
+  5.72,
+  3.171,
+  5.806,
+  6.033
+ ],
+ "to_running_ms": [
+  39.113,
+  35.566,
+  35.381,
+  35.67,
+  30.505,
+  30.898,
+  35.697,
+  32.993,
+  36.011,
+  35.863
+ ],
+ "restart_ms": [
+  4.02,
+  4.215,
+  4.193,
+  4.087,
+  3.914,
+  4.364,
+  4.449,
+  4.684,
+  4.397,
+  2.458
+ ],
+ "infusion_s": 42.25,
+ "state_end": "RUNNING",
+ "delivered_nl": 586805,
+ "pump_delivered_nl": 586805,
+ "expected_nl_at_50000": 586807,
+ "bound_nl_at_profile_max": 1173615,
+ "ticks": 13204,
+ "misses": 0,
+ "late_us": {
+  "min": 395,
+  "mean": 699,
+  "max": 4589
+ }
+}

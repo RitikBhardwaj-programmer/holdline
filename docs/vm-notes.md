@@ -1,4 +1,4 @@
-# VM notes (Stage 0, gates G1–G4, Stages 3 and 4)
+# VM notes (Stage 0, gates G1–G4, Stages 3 to 6)
 
 Measured numbers from the QNX 8.0 VM. Every timing claim in the demo cites this file.
 
@@ -190,4 +190,69 @@ Bridge `node host/bridge/src/server.js --ip 192.168.195.130`, Vite on 5180, dash
 
 The loop sees the kill as `EBADF` (9). The DEGRADED_SAFE-to-RUNNING time for SYN-A is about 30 ms, as in Stage 4. Screenshot method: the browser pane's capture tool showed only the top-left 800x450 CSS px of a 1920x1080 viewport at DPR 1.5, so this one came from headless Edge driven over the DevTools protocol (Node built-ins only), clicking the same Kill button.
 
-**Image note:** the VM image was NOT rebuilt. The running VM's `/data/holdline/bin` has the new `control_loop`, `chaos` and `gateway` (and the other binaries) from `vm-deploy.sh`. The built image (its data partition, filled from `build/qnx/stage3` by `system/mkqnximage/data_files.custom` at the last mkqnximage run) still holds the old binaries until the next image rebuild (Stage 6), which takes the current `build/qnx/stage3`. A VM reset to the old image, without a redeploy, brings back the old telemetry (no `fault` field): the dashboard then shows "no kill yet" instead of times.
+**Image note:** the VM image was NOT rebuilt. The running VM's `/data/holdline/bin` has the new `control_loop`, `chaos` and `gateway` (and the other binaries) from `vm-deploy.sh`. The built image (its data partition, filled from `build/qnx/stage3` by `system/mkqnximage/data_files.custom` at the last mkqnximage run) still holds the old binaries until the next image rebuild (Stage 6), which takes the current `build/qnx/stage3`. A VM reset to the old image, without a redeploy, brings back the old telemetry (no `fault` field): the dashboard then shows "no kill yet" instead of times. (Stage 6 rebuilt the image: see below.)
+
+## Stage 6: proof runs AC2, AC3, AC4 (2026-12-03)
+Runner: `sh scripts/vm-proof-stage6.sh ac1|ac2|run|contrast <ip> ...`. It runs on the Windows host (Git Bash), drives the VM over ssh and the gateway over TCP, and stops if the host is not on AC. Helpers: `scripts/stage6_client.py` (gateway client) and `scripts/stage6_trace.py` (trace summary, `--excerpt TICK`). Raw outputs: `docs/traces/stage6_*.txt` and `stage6_*_trace.json`. The 3.3–3.6 MB `.kev` files and the full `traceprinter` text stay in `build/s6/` (not committed; a re-run makes new ones). **Host:** on AC (`BatteryStatus` 2, checked by the runner before each timing run), minimum processor state 100% on AC, the VM running; other host apps were not closed. All numbers are "measured in this VM", not a hard real-time guarantee.
+
+### Image rebuild
+- `make -C qnx clean` then `make -C qnx` (CHAOS=1, `qcc -Wall -Wextra -Werror`) at 7f9c068, plus two config changes: `control_loop -T` in `system/plms.conf` (tick markers in the trace) and a new secpol type `trace_t` (rt-design 12c).
+- `sh system/mkqnximage/install.sh`, then `mkqnximage ... --secpol=secure --policy=system/secpol.txt --clean`, twice. The first image refused `tracelogger` from the shell (`tracelog_start: Operation not permitted`). The image policy cannot be replaced at run time (`secpolpush`: "Operation not permitted"), so `trace_t` was added and the image rebuilt. `vhv.enable = "FALSE"` stayed set both times.
+- **Snapshot:** the VM had no snapshot (`vmrun listSnapshots`: 0), so `--clean` broke none, and there is none now. `vmrun stop soft` hangs on this VM (no VMware Tools in QNX); `stop hard` was used, with the VM idle.
+- DHCP gave `192.168.195.128` to the first image and `192.168.195.131` to the second (`scripts/vm-wait.sh`). `.claude/launch.json` now points the bridge at .131.
+
+### AC1 re-check — met
+Cold boot of the final image: `plmsctrl listall` shows all six components `STARTED`, each as its own type (`sensor_t`, `pump_t`, `ctl_t`, `ai_t`, `gateway_t`, `chaos_t`; QPLMS `plms_t`). Nothing was started by hand. `control_loop` runs as `control_loop -i -T -c 1 -o ...`. The six binaries on the VM have the same `cksum` as `build/qnx/stage3` built from 7f9c068 (`control_loop` 3250186474 33040), so the deployed loop is the 7f9c068 one. Raw: `docs/traces/stage6_ac1.txt` (taken after the runs below, hence the new pids). AC6 with the new policy: `ai_advisor`'s `open(/dev/pump, O_WRONLY)` is still `REFUSED errno=1 (EPERM)` (its log at start).
+
+### AC2 re-check of the 7f9c068 fault stamps — met
+`vm-proof-stage6.sh ac2`: SYN-A 50000 uL/h, 10 chaos `kill_sensor` actions 4 s apart through the gateway. The times are the latched `fault` fields and the chaos reply (all VM `CLOCK_MONOTONIC`). Raw: `docs/traces/stage6_ac2.txt`.
+
+| Kill | kill -> DEGRADED_SAFE | kill -> RUNNING | restart (new pid serves) | latched >= kill |
+|---|---|---|---|---|
+| 1 | 8.68 ms | 39.11 ms | 4.02 ms | yes |
+| 2 | 5.74 | 35.57 | 4.21 | yes |
+| 3 | 5.67 | 35.38 | 4.19 | yes |
+| 4 | 5.50 | 35.67 | 4.09 | yes |
+| 5 | 0.41 | 30.51 | 3.91 | yes |
+| 6 | 0.88 | 30.90 | 4.36 | yes |
+| 7 | 5.72 | 35.70 | 4.45 | yes |
+| 8 | 3.17 | 32.99 | 4.68 | yes |
+| 9 | 5.81 | 36.01 | 4.40 | yes |
+| 10 | 6.03 | 35.86 | 2.46 | yes |
+
+- Max kill -> DEGRADED_SAFE 8.68 ms (< T = 10 ms). `degraded_t_ns` and `sensor_fail_t_ns` were at or after the kill `t_ns` in 10 of 10 kills (the 7f9c068 fix: stamp after the sensor read). The loop saw `EBADF` (9) each time.
+- Volume over the 42.25 s infusion: model 586 805 nL, pump 586 805 nL; expected at 50000 uL/h 586 807 nL; profile bound (100000 uL/h) 1 173 615 nL. 0 misses in 13 204 ticks, max lateness 4.59 ms.
+
+### AC3: 30 s AI saturation of CPU 1 — met
+`vm-proof-stage6.sh run <ip> <label> burn_ai` does: restart the loop (fresh counters), SYN-A 20000 uL/h, `hl_ctl status`, `tracelogger` (linear, 34 s, as `trace_t`), and 2 s later the chaos `burn_ai` (2 x `SCHED_RR` 10 threads in `ai_advisor`, pinned to CPU 1, 30 s). The loop is `SCHED_FIFO` 50 on CPU 1. "Window" = the counters' difference between the status before the trace and the one after it (about 35.4 s, the 30 s burn inside). Lateness = wake lateness, from the loop's own counters (window mean derived from the two means and counts) and from the per-tick `TICK_START` events in the trace.
+
+| Run | Window ticks | Misses | Lateness mean (counters) | Trace: ticks, lateness min / mean / p99 / max | CPU 1 in the 30 s burn window | Loop READY -> RUNNING (trace) mean / max |
+|---|---|---|---|---|---|---|
+| baseline, no burn | 3540 | **0** | 1252 us | 3387, 948 / 1252 / 1610 / 3093 us | `control_loop/idle` spinner 98.2% (no burn) | 7.4 / 119 us |
+| 1 | 3541 | **0** | 576 us | 3387, 226 / 576 / 916 / 1572 us | `ai/burn-1` 49.0%, `ai/burn-2` 49.0% | 7.3 / 124 us |
+| 2 | 3541 | **0** | 453 us | 3387, 137 / 453 / 828 / 4037 us | `ai/burn-2` 49.0%, `ai/burn-1` 48.9% | 7.3 / 123 us |
+| 3 | 3538 | **0** | 886 us | 3387, 584 / 886 / 1230 / 2263 us | `ai/burn-1` 49.0%, `ai/burn-2` 49.0% | 7.3 / 83 us |
+
+- 3 of 3 burn runs and the baseline: **0 missed deadlines in the window**, and 0 `DEADLINE_MISS` events in the traces. The burn threads held about 98% of CPU 1 for the whole 30 s (trace), so the AI really saturated the core. The loop still ran within about 0.12 ms of becoming READY.
+- **Thread names in the trace:** `control_loop/tick`, `control_loop/idle`, `control_loop/log`, `sensor/pool`, `pump/pool`, `ai/sampler`, `ai/pool`, `ai/burn-start`, `ai/burn-1`, `ai/burn-2`, `gateway` (each `stage6_*.txt` lists the name records). The burn threads start after the trace starts and are still named. (G4 said names appear only for threads that exist at the start; a later `pthread_setname_np` is recorded too.)
+- **Core pinning:** no HoldLine thread except `gateway` and `chaos` ran on CPU 0 in any trace (`holdline_threads_on_cpu0_unexpected` is empty).
+- **The worst wake (run 2, 4.04 ms) was the timer, not the AI.** The kernel's `clock_cpu_1` thread ran only 3.8 ms after the tick's expected time. The loop became READY 0.15 ms later and RUNNING 41 us after that, ahead of the burners (`docs/traces/stage6_trace_excerpts.txt`). Same VM wake-stall mechanism as Stage 3 (inference).
+- **One miss outside the window:** run 1 had 1 miss 1.0 s after its infusion start, before the "before" status, the trace and the burn (`TIMER_REARM tick=400 lateness_us=7856`, `work_us=33`). That is a wake stall with no burn running. It is in the "before" counters, not in the window. The baseline and runs 2 and 3 had none.
+- The gateway kept 20 Hz telemetry through every RR burn (661 lines in 33 s, longest gap 72 ms).
+- The trace's stated cycle rate (1 996 194 000/s) makes 3386 tick intervals last 33.99 s, about 0.36% more than 10 ms each. So trace-derived durations are about 0.36% long. The tick numbers are consecutive: no events were lost.
+
+### AC4: contrast, loop at the AI's priority — met
+`vm-proof-stage6.sh contrast <ip> on` restarts QPLMS with `control_loop -p 10` (`SCHED_FIFO` 10, equal to the AI burn's priority 10). Then the same `run ... burn_ai`; `contrast <ip> off` restores 50. Raw: `docs/traces/stage6_ac4_contrast_rr10.txt`, excerpt in `stage6_trace_excerpts.txt`.
+
+| Run | Window ticks | Misses (counters) | Skipped | Lateness mean / max (counters) | Trace: `DEADLINE_MISS` events, ticks over 5 ms late | Loop READY -> RUNNING mean / p99 / max | CPU 1 while the loop was late |
+|---|---|---|---|---|---|---|---|
+| contrast | 3424 | **3000** | 111 | 4683 / 11 066 us | 2644, 1528 | 6943 / 10 300 / 12 257 us | `ai/burn-2` 79.1%, `ai/burn-1` 18.6%, kernel clock 1.8% (13.1 s of late time) |
+
+- **Why (from the trace):** at the worst miss (tick 1038) the loop's tick thread became READY 1.5 ms after the expected time. `ai/burn-1` and then `ai/burn-2` kept CPU 1 in round-robin slices until 10.69 ms. The loop then sent its sensor request, became READY again at 10.73 ms after the reply, and waited for the burners until 20.31 ms. TICK_END came 20.3 ms after the expected time, against D = 5 ms. With the loop at 50 (AC3), the same READY -> RUNNING step took at most 0.12 ms.
+- One `DEADLINE_MISS` event is emitted per late tick. Skipped ticks add to the counter without their own event, so the counter (3000) is higher than the event count (2644).
+- **The fail-safe acted:** about when the burn started (4.2 s after the infusion start) the pump write timed out (`PUMP_FAIL errno=260`, `ETIMEDOUT`). The loop went `RUNNING->ALARM` (alarm 0x2, pump) and commanded rate 0; after that most sensor reads came back stale (`ESTALE`, 122). Delivered: model 23 360 nL, pump 23 334 nL, rate 0 at the end. So the starved loop failed safe (pump stopped), not silently.
+- The gateway (RR 12 on CPU 0) kept 20 Hz telemetry here too (661 lines, longest gap 57 ms), because the burn is at priority 10. The numbers above come from the loop counters and the trace, not from the gateway.
+- Not re-run in Stage 6: the `burn_ai_fifo` contrast (FIFO 50 burners next to the FIFO 50 loop; Stage 4 review: 1601 misses in 8 s, gateway stalled).
+
+### Dashboard during an AC3-style burn
+Bridge `node host/bridge/src/server.js --ip 192.168.195.131` (a background shell, as in Stage 5) and the Stage 5 Vite server on 5180, in the browser pane. From the dashboard: Load SYN-A, Start 20 mL/h, Reset window, "Saturate AI CPU" (RR, 30 s). Screenshot `docs/screenshots/stage6_ac3_dashboard_burn.jpg`, about 13 s into the burn: `RUNNING` 20.0 mL/h, "0 missed deadlines in 1630 ticks in window". After the burn ended: 0 misses in 4279 window ticks (the whole 30 s burn inside); `hl_ctl`: 0 misses in 8486 ticks since that loop's start, max lateness 1580 us. The screenshot shows no secrets (only the private VM IP). It was taken at 800x600 (the pane's size), so the timing histograms are cut off at the bottom.

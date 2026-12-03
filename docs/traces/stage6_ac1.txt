@@ -1,0 +1,30 @@
+QNX holdline 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+plmsctrl: 	 component             	 status               	 pid 
+plmsctrl: 	 sensor_mgr            	 STARTED              	 917506 
+plmsctrl: 	 pump_mgr              	 STARTED              	 401432 
+plmsctrl: 	 control_loop          	 STARTED              	 958492 
+plmsctrl: 	 ai_advisor            	 STARTED              	 397339 
+plmsctrl: 	 gateway               	 STARTED              	 397337 
+plmsctrl: 	 chaos                 	 STARTED              	 397338 
+  385046 proc/boot/plms                                                                   plms_t           
+  397337 data/holdline/bin/gateway                                                        gateway_t        
+  397338 data/holdline/bin/chaos                                                          chaos_t          
+  397339 data/holdline/bin/ai_advisor                                                     ai_t             
+  401432 data/holdline/bin/pump_mgr                                                       pump_t           
+  917506 data/holdline/bin/sensor_mgr                                                     sensor_t         
+  958492 data/holdline/bin/control_loop                                                   ctl_t            
+     pid Arguments
+  958492 control_loop -i -T -c 1 -o /data/holdline/log/control_loop.log 
+1545485384 19832 /data/holdline/bin/sensor_mgr
+3947792280 19768 /data/holdline/bin/pump_mgr
+3250186474 33040 /data/holdline/bin/control_loop
+936975260 24888 /data/holdline/bin/ai_advisor
+2339380711 33184 /data/holdline/bin/gateway
+3956913463 19176 /data/holdline/bin/chaos
+--- host build (must match):
+1545485384 19832 build/qnx/stage3/sensor_mgr
+3947792280 19768 build/qnx/stage3/pump_mgr
+3250186474 33040 build/qnx/stage3/control_loop
+936975260 24888 build/qnx/stage3/ai_advisor
+2339380711 33184 build/qnx/stage3/gateway
+3956913463 19176 build/qnx/stage3/chaos

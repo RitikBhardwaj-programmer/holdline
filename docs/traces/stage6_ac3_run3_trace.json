@@ -1,0 +1,159 @@
+{
+ "capture_s": 34.001,
+ "loop_tick_ready_to_running": {
+  "count": 10200,
+  "mean_us": 7.3,
+  "p99_us": 26.6,
+  "max_us": 82.7
+ },
+ "burn_window_s": 30.006,
+ "cpu1_share_whole_capture_pct": [
+  [
+   "ai_advisor:ai/burn-1",
+   43.26
+  ],
+  [
+   "ai_advisor:ai/burn-2",
+   43.2
+  ],
+  [
+   "control_loop:control_loop/idle",
+   11.52
+  ],
+  [
+   "procnto-smp-instr:clock_cpu_1",
+   1.31
+  ],
+  [
+   "control_loop:control_loop/tick",
+   0.32
+  ],
+  [
+   "io-sock:clock (1)",
+   0.09
+  ],
+  [
+   "sensor_mgr:sensor/pool",
+   0.08
+  ],
+  [
+   "pump_mgr:pump/pool",
+   0.06
+  ],
+  [
+   "io-sock:pf purge",
+   0.06
+  ],
+  [
+   "tracelogger:tid4",
+   0.03
+  ],
+  [
+   "ai_advisor:ai/pool",
+   0.03
+  ],
+  [
+   "control_loop:control_loop/log",
+   0.01
+  ]
+ ],
+ "cpu1_share_burn_window_pct": [
+  [
+   "ai_advisor:ai/burn-1",
+   49.02
+  ],
+  [
+   "ai_advisor:ai/burn-2",
+   48.95
+  ],
+  [
+   "procnto-smp-instr:clock_cpu_1",
+   1.35
+  ],
+  [
+   "control_loop:control_loop/tick",
+   0.32
+  ],
+  [
+   "io-sock:clock (1)",
+   0.09
+  ],
+  [
+   "sensor_mgr:sensor/pool",
+   0.08
+  ],
+  [
+   "pump_mgr:pump/pool",
+   0.06
+  ],
+  [
+   "io-sock:pf purge",
+   0.05
+  ],
+  [
+   "ai_advisor:ai/pool",
+   0.03
+  ],
+  [
+   "tracelogger:tid4",
+   0.03
+  ],
+  [
+   "ai_advisor:ai/sampler",
+   0.01
+  ],
+  [
+   "ai_advisor:ai/burn-start",
+   0.0
+  ]
+ ],
+ "holdline_thrunning_by_cpu": {
+  "control_loop:control_loop/idle": {
+   "1": 1138
+  },
+  "control_loop:control_loop/tick": {
+   "1": 10200
+  },
+  "sensor_mgr:sensor/pool": {
+   "1": 3558
+  },
+  "pump_mgr:pump/pool": {
+   "1": 3400
+  },
+  "control_loop:control_loop/log": {
+   "1": 191
+  },
+  "gateway:gateway": {
+   "0": 2207
+  },
+  "ai_advisor:ai/pool": {
+   "1": 164
+  },
+  "ai_advisor:ai/sampler": {
+   "1": 315
+  },
+  "ai_advisor:ai/burn-start": {
+   "1": 9
+  },
+  "ai_advisor:ai/burn-1": {
+   "1": 8775
+  },
+  "ai_advisor:ai/burn-2": {
+   "1": 8859
+  }
+ },
+ "holdline_threads_on_cpu0_unexpected": {},
+ "ticks_in_trace": 3387,
+ "tick_lateness_us": {
+  "min": 584,
+  "mean": 886,
+  "p99": 1230,
+  "max": 2263,
+  "over_5000": 0
+ },
+ "deadline_miss_events": 0,
+ "worst_misses": [],
+ "state_events": 0,
+ "cpu1_holders_while_loop_late_pct": [],
+ "late_time_total_ms": 0.0
+}

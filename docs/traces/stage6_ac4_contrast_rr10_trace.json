@@ -1,0 +1,213 @@
+{
+ "capture_s": 34.001,
+ "loop_tick_ready_to_running": {
+  "count": 4278,
+  "mean_us": 6943.2,
+  "p99_us": 10300.4,
+  "max_us": 12256.5
+ },
+ "burn_window_s": 30.005,
+ "cpu1_share_whole_capture_pct": [
+  [
+   "ai_advisor:ai/burn-1",
+   43.45
+  ],
+  [
+   "ai_advisor:ai/burn-2",
+   43.05
+  ],
+  [
+   "control_loop:control_loop/idle",
+   11.53
+  ],
+  [
+   "procnto-smp-instr:clock_cpu_1",
+   1.37
+  ],
+  [
+   "control_loop:control_loop/tick",
+   0.27
+  ],
+  [
+   "io-sock:clock (1)",
+   0.09
+  ],
+  [
+   "sensor_mgr:sensor/pool",
+   0.08
+  ],
+  [
+   "io-sock:pf purge",
+   0.05
+  ],
+  [
+   "tracelogger:tid4",
+   0.03
+  ],
+  [
+   "ai_advisor:ai/pool",
+   0.03
+  ],
+  [
+   "control_loop:control_loop/log",
+   0.02
+  ],
+  [
+   "pump_mgr:pump/pool",
+   0.01
+  ]
+ ],
+ "cpu1_share_burn_window_pct": [
+  [
+   "ai_advisor:ai/burn-1",
+   49.23
+  ],
+  [
+   "ai_advisor:ai/burn-2",
+   48.78
+  ],
+  [
+   "procnto-smp-instr:clock_cpu_1",
+   1.41
+  ],
+  [
+   "control_loop:control_loop/tick",
+   0.26
+  ],
+  [
+   "io-sock:clock (1)",
+   0.09
+  ],
+  [
+   "sensor_mgr:sensor/pool",
+   0.08
+  ],
+  [
+   "io-sock:pf purge",
+   0.05
+  ],
+  [
+   "ai_advisor:ai/pool",
+   0.03
+  ],
+  [
+   "tracelogger:tid4",
+   0.03
+  ],
+  [
+   "ai_advisor:ai/sampler",
+   0.01
+  ],
+  [
+   "devb-eide:eide_driver_thread",
+   0.01
+  ],
+  [
+   "ai_advisor:ai/burn-start",
+   0.0
+  ]
+ ],
+ "holdline_thrunning_by_cpu": {
+  "control_loop:control_loop/idle": {
+   "1": 1126
+  },
+  "control_loop:control_loop/tick": {
+   "1": 4278
+  },
+  "sensor_mgr:sensor/pool": {
+   "1": 3447
+  },
+  "pump_mgr:pump/pool": {
+   "1": 400
+  },
+  "control_loop:control_loop/log": {
+   "1": 463
+  },
+  "gateway:gateway": {
+   "0": 2210
+  },
+  "ai_advisor:ai/pool": {
+   "1": 164
+  },
+  "ai_advisor:ai/sampler": {
+   "1": 317
+  },
+  "ai_advisor:ai/burn-start": {
+   "1": 10
+  },
+  "ai_advisor:ai/burn-1": {
+   "1": 9892
+  },
+  "ai_advisor:ai/burn-2": {
+   "1": 8121
+  }
+ },
+ "holdline_threads_on_cpu0_unexpected": {},
+ "ticks_in_trace": 3276,
+ "tick_lateness_us": {
+  "min": 1046,
+  "mean": 4824,
+  "p99": 10431,
+  "max": 11066,
+  "over_5000": 1528
+ },
+ "deadline_miss_events": 2644,
+ "worst_misses": [
+  {
+   "tick": 1038,
+   "lateness_us": 10699
+  },
+  {
+   "tick": 3563,
+   "lateness_us": 10623
+  },
+  {
+   "tick": 1036,
+   "lateness_us": 10523
+  },
+  {
+   "tick": 3273,
+   "lateness_us": 10522
+  },
+  {
+   "tick": 1655,
+   "lateness_us": 10521
+  }
+ ],
+ "state_events": 1,
+ "cpu1_holders_while_loop_late_pct": [
+  [
+   "ai_advisor:ai/burn-2",
+   79.11
+  ],
+  [
+   "ai_advisor:ai/burn-1",
+   18.64
+  ],
+  [
+   "procnto-smp-instr:clock_cpu_1",
+   1.82
+  ],
+  [
+   "control_loop:control_loop/tick",
+   0.14
+  ],
+  [
+   "io-sock:clock (1)",
+   0.11
+  ],
+  [
+   "io-sock:pf purge",
+   0.07
+  ],
+  [
+   "ai_advisor:ai/pool",
+   0.06
+  ],
+  [
+   "tracelogger:tid4",
+   0.03
+  ]
+ ],
+ "late_time_total_ms": 13086.7
+}
