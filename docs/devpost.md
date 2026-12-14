@@ -67,6 +67,6 @@ All numbers are measured in this VM.
 QNX SDP 8.0, QNX Neutrino RTOS, QPLMS, secpol, tracelogger, qcc (GCC), C17, VMware Workstation, Node.js, ws, Vite, TypeScript, HTML canvas, Python.
 
 ## Links
-- Repository: (add the public repo URL)
+- Repository: https://github.com/RitikBhardwaj-programmer/holdline
 - Video: (add the YouTube URL)
-- Codelab: `docs/codelab.md` (add the page URL)
+- Codelab: https://github.com/RitikBhardwaj-programmer/holdline/blob/main/docs/codelab.md
