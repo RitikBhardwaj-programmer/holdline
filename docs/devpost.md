@@ -40,7 +40,7 @@ HoldLine is a simulated infusion-pump controller on QNX SDP 8.0 with a bedside d
 - **Choosing a stall rule.** After a loop stall the pump has already stopped on its own expiry. We latch an alarm at once for stop-on-fault drugs, and after a 100 ms gap for basal drugs, so a single VM wake delay does not stop a basal infusion.
 
 ## Accomplishments that we're proud of
-All numbers are measured in this VM.
+All numbers are measured in this VM, in the proof runs recorded in `docs/vm-notes.md`. The demo video shows separate live runs on a noisier host: 1 missed deadline in 3505 ticks during the AI burn, and a 12.6 ms driver restart with RUNNING again after 30.5 ms.
 - **AI saturating the loop's core for 30 s: 0 missed deadlines.** The trace shows the two burn threads holding about 98% of the core, and the loop running within about 0.1 ms of becoming ready (at most 0.17 ms in the reported runs). Final build: 0 misses in 3539 ticks.
 - **The contrast run proves it is the design.** The same burn with the loop at the AI's priority gave 3000 misses in 3424 ticks, and the pump stopped safely.
 - **Sensor driver killed 10 times:** safe state at the next tick in at most 7.92 ms (period 10 ms), restart by QPLMS in 2.67–5.45 ms, back to RUNNING in 31.8–38.3 ms. The model and the pump agree on the delivered volume within 1 nL.
@@ -68,5 +68,5 @@ QNX SDP 8.0, QNX Neutrino RTOS, QPLMS, secpol, tracelogger, qcc (GCC), C17, VMwa
 
 ## Links
 - Repository: https://github.com/RitikBhardwaj-programmer/holdline
-- Video: (add the YouTube URL)
+- Video: https://youtu.be/vUVEdxhlSis
 - Codelab: https://github.com/RitikBhardwaj-programmer/holdline/blob/main/docs/codelab.md

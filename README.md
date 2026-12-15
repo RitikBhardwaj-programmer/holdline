@@ -3,6 +3,8 @@
 **A simulated infusion-pump controller on QNX SDP 8.0, where the operating system enforces the safety rules.**
 Built for the QNX Global Hackathon 2026 (category Robotics & Medical). MIT licence.
 
+**[Watch the demo video (2:45)](https://youtu.be/vUVEdxhlSis)**
+
 > **Safety disclaimer.** HoldLine is a simulation for a hackathon. It is **not a medical device**, it has no certification and no safety case, and it must never control a real pump or a patient's therapy. The drug profiles (SYN-A, SYN-B, SYN-C) are synthetic.
 
 ## What it is
@@ -145,7 +147,7 @@ One row per acceptance criterion of the spec. "Trace" files are in `docs/traces/
 | AC8 | A dashboard disconnect does not change the infusion. | Gateway keeps no state; loop is independent of clients | `qnx/gateway/gateway.c`, `host/bridge/src/bridge.js` | none | Bridge stopped: dashboard "LINK LOST", VM kept RUNNING at 20000 uL/h, delivered 6 593 734 -> 6 615 956 nL in 3.98 s (22 111 nL expected). | `stage5_ac8_bridge_stopped.txt`, `stage5_link_lost_ac8.jpg` |
 | AC9 | Host unit tests cover the clamp, the state machine and the jitter statistics. | Pure C17 `qnx/common` built by host gcc and by `qcc` | `qnx/tests/test_common.c`, `scripts/test-host.sh` | none | 10 027 503 checks, 0 failed (re-run for this commit, 2026-12-03). Bridge 18/18, dashboard 36/36 (last run on 8c2b823; no host code changed since). | `docs/vm-notes.md` "Antigravity review fixes" |
 | AC10 | MIT licence, build and run steps, this evidence map, a codelab. | — | `LICENSE`, this README, [`docs/codelab.md`](docs/codelab.md) | — | Licence, README and codelab: done. The codelab is published on GitHub at [`docs/codelab.md`](https://github.com/RitikBhardwaj-programmer/holdline/blob/main/docs/codelab.md). | — |
-| AC11 | A video under 3 minutes shows AC2, AC3, AC5 and AC6 from the dashboard. | — | [`docs/video-script.md`](docs/video-script.md) | — | **Pending:** the video is not recorded yet. | — |
+| AC11 | A video under 3 minutes shows AC2, AC3, AC5 and AC6 from the dashboard. | — | [demo video](https://youtu.be/vUVEdxhlSis), [`docs/video-script.md`](docs/video-script.md) | — | **Met:** 2:45, two live runs joined at 1:57. During the AI burn the video shows 1 miss in 3505 ticks (a live run, separate from the AC3 proof runs). | — |
 
 More checks with their numbers (G1–G4 gates, priority ceiling, `timer_timeout` behaviour, errno after a kill, runmask inheritance, pulse queueing): [`docs/vm-notes.md`](docs/vm-notes.md).
 
